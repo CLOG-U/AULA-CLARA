@@ -19,20 +19,18 @@ import ec.edu.aulaclara.reminders.AgendaReminders
 
 class AulaClaraApplication : Application() {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val database by lazy { AgendaDatabase.open(this) }
+    private val storage = lazy { AgendaDatabase.open(this) }
+    private val database by storage
     private val repository: AgendaRepository by lazy {
-        RoomAgendaRepository(database, applicationScope)
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        AgendaReminders(this, repository, applicationScope)
+        RoomAgendaRepository(database, applicationScope).also {
+            AgendaReminders(this, it, applicationScope)
+        }
     }
 
     // Android terminates the process directly; test runtimes explicitly dispose resources.
     internal suspend fun shutdown() = withContext(Dispatchers.IO) {
         applicationScope.coroutineContext[Job]!!.cancelAndJoin()
-        database.close()
+        if (storage.isInitialized()) database.close()
     }
 
     override fun onTerminate() {
