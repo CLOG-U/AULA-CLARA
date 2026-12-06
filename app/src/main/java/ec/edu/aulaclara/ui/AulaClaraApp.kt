@@ -43,7 +43,8 @@ fun AulaClaraApp() {
         fun replaceStack(destination: String) {
             nav.navigate(destination) { popUpTo(nav.graph.id) { inclusive = true } }
         }
-        LaunchedEffect(route, state.signedIn) {
+        LaunchedEffect(route, state.signedIn, state.loaded) {
+            if (!state.loaded) return@LaunchedEffect
             val current = route ?: return@LaunchedEffect
             val auth = current == "login" || current == "register"
             if (current == "splash") {
@@ -138,7 +139,11 @@ fun AulaClaraApp() {
                 composable("settings") {
                     val vm = agendaViewModel(::SettingsViewModel)
                     val screenState by vm.uiState.collectAsStateWithLifecycle()
+                    val action by vm.action.collectAsStateWithLifecycle()
                     SettingsScreen(screenState, vm::setTheme, vm::setReminders, vm::setOrder, vm::signOut)
+                    HandleAction(action, vm::acknowledge) { result ->
+                        if (result is ScreenAction.Message) notify(result.text)
+                    }
                 }
             }
             // Reserve measured space: messages must not intercept the bottom actions
@@ -216,3 +221,4 @@ private fun HandleAction(action: ScreenAction, acknowledge: (ScreenAction) -> Un
         }
     }
 }
+

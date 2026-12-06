@@ -11,6 +11,7 @@ internal data class Preferences(
 )
 
 internal data class Agenda(
+    val loaded: Boolean = true,
     val session: Session? = null,
     val subjects: List<Subject> = emptyList(),
     val types: List<ActivityType> = emptyList(),
@@ -20,6 +21,7 @@ internal data class Agenda(
 
 internal interface AgendaRepository {
     val agenda: StateFlow<Agenda>
+    suspend fun authenticate(name: String, email: String, password: String, register: Boolean): Boolean
     suspend fun signIn(name: String, email: String, sample: Boolean)
     suspend fun signOut()
     suspend fun saveDelivery(delivery: Delivery): Long?
@@ -31,3 +33,4 @@ internal interface AgendaRepository {
     suspend fun setReminders(enabled: Boolean)
     suspend fun setOrder(order: DeliveryOrder)
 }
+

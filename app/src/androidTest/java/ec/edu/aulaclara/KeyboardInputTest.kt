@@ -32,11 +32,14 @@ class KeyboardInputTest {
 
     @Test fun keyboardTypesEditsAndSubmitsForms() {
         ui.waitUntil(30_000) { ui.onAllNodesWithTag("auth_email").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Crear cuenta").performScrollTo().performClick()
+        type("register_name", "teclado")
         type("auth_email", "teclado@ejemplo.comx")
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DEL)
         ui.onNodeWithTag("auth_email").assertTextContains("teclado@ejemplo.com")
-        ui.onNodeWithContentDescription("Mostrar contraseña").performClick()
+        ui.onNodeWithContentDescription("Mostrar contrase�a").performClick()
         type("auth_password", "Agenda2026")
+        type("auth_confirmation", "Agenda2026")
         ui.onNodeWithTag("auth_submit").performScrollTo().performClick()
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Hola, teclado").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Hola, teclado").assertIsDisplayed()
@@ -46,3 +49,4 @@ class KeyboardInputTest {
         ui.onNodeWithTag("delivery_title").assertTextContains("Entrega con teclado")
     }
 }
+

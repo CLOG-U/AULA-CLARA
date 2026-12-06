@@ -21,7 +21,7 @@ fun SplashScreen() {
         BrandMark(96)
         Spacer(Modifier.height(24.dp))
         Text("Aula Clara", style = MaterialTheme.typography.headlineLarge)
-        Text("Tu próximo paso, a tiempo.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Tu pr�ximo paso, a tiempo.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(48.dp))
         LinearProgressIndicator(Modifier.width(160.dp))
         Spacer(Modifier.height(12.dp))
@@ -53,27 +53,30 @@ internal fun AuthScreen(
                 if (register) IconButton(onSwitch) { Icon(AulaIcons.ArrowBack, "Volver al acceso") }
                 BrandMark()
             }
-            PageTitle(if (register) "Crea tu cuenta" else "Qué bueno verte", if (register) "Empieza con lo esencial." else "Entra y organiza tus próximas entregas.")
+            PageTitle(if (register) "Crea tu cuenta" else "Qu� bueno verte", if (register) "Empieza con lo esencial." else "Entra y organiza tus pr�ximas entregas.")
             if (register) OutlinedTextField(state.name, onName, Modifier.fillMaxWidth().testTag("register_name"),
                 label = { Text("Nombre") }, singleLine = true, isError = nameError,
                 supportingText = if (nameError) ({ Text("Escribe tu nombre para continuar.") }) else null)
-            OutlinedTextField(state.email, onEmail, Modifier.fillMaxWidth().testTag("auth_email"), label = { Text("Correo electrónico") },
+            OutlinedTextField(state.email, onEmail, Modifier.fillMaxWidth().testTag("auth_email"), label = { Text("Correo electr�nico") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, isError = emailError,
-                supportingText = if (emailError) ({ Text("Escribe un correo válido, por ejemplo nombre@correo.com.") }) else null)
-            OutlinedTextField(state.password, onPassword, Modifier.fillMaxWidth().testTag("auth_password"), label = { Text("Contraseña") },
+                supportingText = if (emailError) ({ Text("Escribe un correo v�lido, por ejemplo nombre@correo.com.") }) else null)
+            OutlinedTextField(state.password, onPassword, Modifier.fillMaxWidth().testTag("auth_password"), label = { Text("Contrase�a") },
                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true, isError = passwordError,
-                trailingIcon = { IconButton({ showPassword = !showPassword }) { Icon(if (showPassword) AulaIcons.VisibilityOff else AulaIcons.Visibility, if (showPassword) "Ocultar contraseña" else "Mostrar contraseña") } },
-                supportingText = { Text(if (passwordError) "La contraseña debe tener al menos 8 caracteres." else "Usa al menos 8 caracteres.") })
-            if (register) OutlinedTextField(state.confirmation, onConfirmation, Modifier.fillMaxWidth(), label = { Text("Confirmar contraseña") },
+                trailingIcon = { IconButton({ showPassword = !showPassword }) { Icon(if (showPassword) AulaIcons.VisibilityOff else AulaIcons.Visibility, if (showPassword) "Ocultar contrase�a" else "Mostrar contrase�a") } },
+                supportingText = { Text(if (passwordError) "La contrase�a debe tener al menos 8 caracteres." else "Usa al menos 8 caracteres.") })
+            if (register) OutlinedTextField(state.confirmation, onConfirmation, Modifier.fillMaxWidth().testTag("auth_confirmation"), label = { Text("Confirmar contrase�a") },
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 singleLine = true, isError = confirmationError,
-                supportingText = if (confirmationError) ({ Text("Las contraseñas deben coincidir.") }) else null)
-            PrimaryButton(if (register) "Crear cuenta" else "Iniciar sesión", onSubmit,
+                supportingText = if (confirmationError) ({ Text("Las contrase�as deben coincidir.") }) else null)
+            PrimaryButton(if (register) "Crear cuenta" else "Iniciar sesi�n", onSubmit,
                 Modifier.testTag("auth_submit"), enabled = !state.submitting)
+            if (state.submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             TextButton(onSwitch, Modifier.align(Alignment.CenterHorizontally)) { Text(if (register) "Ya tengo cuenta" else "Crear cuenta") }
-            InfoBox("MVP académico: el acceso es demostrativo. No se verifican cuentas reales ni se guardan contraseñas. La agenda se reinicia al cerrar sesión.")
-            if (!register) SecondaryButton("Explorar demostración", onDemo, Modifier.testTag("login_demo"), enabled = !state.submitting)
+            InfoBox("Cuenta local en este dispositivo. Tu agenda se conserva al cerrar sesi�n. No hay sincronizaci�n en la nube ni recuperaci�n de contrase�a.")
+            if (!register) SecondaryButton("Explorar demostraci�n", onDemo, Modifier.testTag("login_demo"), enabled = !state.submitting)
         }
     }
 }
+

@@ -1,0 +1,49 @@
+name: Android verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Install Android platform
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build, test Room and Compose, and lint
+        run: gradle :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --stacktrace
+      - name: Preserve APK, test results, screenshots and schema
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aula-clara-stage4
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/test-results/testDebugUnitTest/*.xml
+            app/build/reports/lint-results-debug.*
+            app/build/outputs/robolectric/*.png
+            app/schemas/**/*.json
+      - name: Screenshot evidence for the stage report
+        if: success()
+        run: |
+          python3 - <<'PY'
+          import base64
+          from pathlib import Path
+          for path in sorted(Path('app/build/outputs/robolectric').glob('0[123]-*.png')):
+              print('EVIDENCE_BEGIN ' + path.name)
+              data = base64.b64encode(path.read_bytes()).decode()
+              for offset in range(0, len(data), 3000):
+                  print('EVIDENCE_DATA ' + data[offset:offset+3000])
+              print('EVIDENCE_END ' + path.name)
+          PY

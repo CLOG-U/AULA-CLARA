@@ -7,7 +7,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** In-memory test double. The installed application always injects RoomAgendaRepository. */
 internal class FakeAgendaRepository : AgendaRepository {
+    override suspend fun authenticate(name: String, email: String, password: String, register: Boolean): Boolean {
+        signIn(name.ifBlank { email.substringBefore('@') }, email, false)
+        return true
+    }
     private val current = MutableStateFlow(Agenda())
     private val mutex = Mutex()
     private var nextId = 100L
@@ -98,14 +103,15 @@ internal class FakeAgendaRepository : AgendaRepository {
             session = session,
             types = types,
             subjects = listOf(
-                Subject(1, "Diseño de apps", 0), Subject(2, "Bases de datos", 1),
-                Subject(3, "Interacción", 2), Subject(4, "Estadística", 3),
+                Subject(1, "Dise�o de apps", 0), Subject(2, "Bases de datos", 1),
+                Subject(3, "Interacci�n", 2), Subject(4, "Estad�stica", 3),
             ),
             deliveries = listOf(
-                Delivery(1, "Maquetado móvil", 1, 1, today.plusDays(1).atTime(18, 0), Priority.HIGH, "Revisar pantallas y flujo principal."),
+                Delivery(1, "Maquetado m�vil", 1, 1, today.plusDays(1).atTime(18, 0), Priority.HIGH, "Revisar pantallas y flujo principal."),
                 Delivery(2, "Informe de bases", 2, 1, today.plusDays(3).atTime(20, 0), Priority.MEDIUM, "Incluir el diagrama de relaciones."),
                 Delivery(3, "Lectura unidad 3", 3, 3, today.plusWeeks(1).atTime(16, 0), Priority.LOW),
             ),
         )
     }
 }
+

@@ -25,13 +25,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 @Immutable
-internal data class AppUiState(val signedIn: Boolean, val theme: String)
+internal data class AppUiState(val signedIn: Boolean, val theme: String, val loaded: Boolean)
 
 internal class AppViewModel(repository: AgendaRepository) : ViewModel() {
     private fun state(agenda: Agenda) =
-        AppUiState(agenda.session != null, agenda.preferences.theme)
+        AppUiState(agenda.session != null, agenda.preferences.theme, agenda.loaded)
 
     val uiState = repository.agenda.map(::state)
         .stateIn(viewModelScope, SharingStarted.Eagerly, state(repository.agenda.value))
@@ -45,6 +46,7 @@ internal data class AuthUiState(
     val confirmation: String = "",
     val attempted: Boolean = false,
     val submitting: Boolean = false,
+    val error: String? = null,
 ) {
     val validEmail get() = Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
     val validPassword get() = password.length >= 8
@@ -65,15 +67,27 @@ internal class AuthViewModel(private val repository: AgendaRepository, private v
         if (!input.validEmail || !input.validPassword ||
             (register && (input.name.isBlank() || input.password != input.confirmation))
         ) return
-        enter(if (register) input.name else input.email.trim().substringBefore('@'), input.email, false)
+        enter(if (register) input.name else input.email.trim().substringBefore('@'), input.email, false, input.password)
     }
 
     fun exploreDemo() = enter("Carlos Ortiz", "carlos@ejemplo.com", true)
 
-    private fun enter(name: String, email: String, sample: Boolean) {
+    private fun enter(name: String, email: String, sample: Boolean, password: String = "") {
         if (form.value.submitting) return
-        form.update { it.copy(password = "", confirmation = "", attempted = false, submitting = true) }
-        viewModelScope.launch { repository.signIn(name, email, sample) }
+        form.update { it.copy(password = "", confirmation = "", attempted = false, submitting = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val accepted = if (sample) {
+                    repository.signIn(name, email, true); true
+                } else repository.authenticate(name, email, password, register)
+                if (!accepted) form.update { it.copy(error = if (register)
+                    "No se pudo crear la cuenta. Revisa los datos o usa otro correo."
+                    else "Correo o contrase�a incorrectos.") }
+            } catch (cancelled: CancellationException) { throw cancelled
+            } catch (_: Exception) {
+                form.update { it.copy(error = "No se pudo abrir la agenda. Int�ntalo de nuevo.") }
+            } finally { form.update { it.copy(submitting = false) } }
+        }
     }
 }
 
@@ -165,14 +179,14 @@ internal class DeliveryDetailViewModel(private val repository: AgendaRepository,
         val delivery = repository.agenda.value.deliveries.find { it.id == id } ?: return
         val completed = !delivery.completed
         perform {
-            if (!repository.setCompleted(id, completed)) ScreenAction.Message("La entrega ya no está disponible.")
+            if (!repository.setCompleted(id, completed)) ScreenAction.Message("La entrega ya no est� disponible.")
             else ScreenAction.Message(if (completed) "Entrega completada" else "Entrega marcada como pendiente")
         }
     }
 
     fun delete() = perform {
         if (repository.deleteDelivery(id)) ScreenAction.Deleted
-        else ScreenAction.Message("La entrega ya no está disponible.")
+        else ScreenAction.Message("La entrega ya no est� disponible.")
     }
 }
 
@@ -204,14 +218,15 @@ internal class CatalogViewModel(repository: AgendaRepository) : ViewModel() {
 @Immutable
 internal data class SettingsUiState(val session: Session?, val preferences: Preferences)
 
-internal class SettingsViewModel(private val repository: AgendaRepository) : ViewModel() {
+internal class SettingsViewModel(private val repository: AgendaRepository) : ActionViewModel() {
     private fun state(agenda: Agenda) = SettingsUiState(agenda.session, agenda.preferences)
 
     val uiState = repository.agenda.map(::state)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), state(repository.agenda.value))
 
-    fun setTheme(theme: String) { viewModelScope.launch { repository.setTheme(theme) } }
-    fun setReminders(enabled: Boolean) { viewModelScope.launch { repository.setReminders(enabled) } }
-    fun setOrder(order: DeliveryOrder) { viewModelScope.launch { repository.setOrder(order) } }
-    fun signOut() { viewModelScope.launch { repository.signOut() } }
+    fun setTheme(theme: String) = perform { repository.setTheme(theme); ScreenAction.Idle }
+    fun setReminders(enabled: Boolean) = perform { repository.setReminders(enabled); ScreenAction.Idle }
+    fun setOrder(order: DeliveryOrder) = perform { repository.setOrder(order); ScreenAction.Idle }
+    fun signOut() = perform { repository.signOut(); ScreenAction.Idle }
 }
+
