@@ -25,11 +25,11 @@ internal fun DeliveryDetailScreen(
     ScreenFrame("Detalle de entrega", { if (!working) onBack() }) { p ->
         PageColumn(Modifier.padding(p)) {
             if (d == null) {
-                InfoBox("Esta entrega ya no est� disponible.")
+                InfoBox("Esta entrega ya no está disponible.")
                 SecondaryButton("Volver a la agenda", onBack)
             } else {
-                if (d.completed) InfoBox("Entrega completada. �Un paso m�s!", AulaIcons.TaskAlt)
-                Text("${item.subject?.name.orEmpty()} � ${item.type?.name.orEmpty()}",
+                if (d.completed) InfoBox("Entrega completada. ¡Un paso más!", AulaIcons.TaskAlt)
+                Text("${item.subject?.name.orEmpty()} · ${item.type?.name.orEmpty()}",
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(d.title, style = MaterialTheme.typography.headlineMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -45,11 +45,11 @@ internal fun DeliveryDetailScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Icon(AulaIcons.Schedule, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("${d.due.toLocalTime()} � ${if (state.reminders) "avisos 24 h antes activados" else "avisos desactivados"}", style = MaterialTheme.typography.bodyMedium)
+                            Text("${d.due.toLocalTime()} · ${if (state.reminders) "avisos 24 h antes activados" else "avisos desactivados"}", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
-                SectionLabel("Descripci�n")
+                SectionLabel("Descripción")
                 Text(d.notes.ifBlank { "Sin notas adicionales." }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
                 PrimaryButton(if (d.completed) "Marcar pendiente" else "Marcar completada", onToggle,
@@ -60,7 +60,7 @@ internal fun DeliveryDetailScreen(
             }
         }
     }
-    if (delete && d != null) ConfirmDialog("�Eliminar entrega?", "${d.title} se quitar� de tu agenda. Esta acci�n no se puede deshacer.", "Eliminar entrega", {
+    if (delete && d != null) ConfirmDialog("¿Eliminar entrega?", "${d.title} se quitará de tu agenda. Esta acción no se puede deshacer.", "Eliminar entrega", {
         delete = false; onDelete()
     }, { delete = false })
 }

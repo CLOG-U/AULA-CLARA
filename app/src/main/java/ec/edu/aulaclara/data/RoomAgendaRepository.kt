@@ -39,7 +39,7 @@ internal class RoomAgendaRepository(
 
     override suspend fun authenticate(name: String, email: String, password: String, register: Boolean): Boolean = transaction {
         val key = email.trim().lowercase(Locale.ROOT)
-        if (key.isBlank() || password.length < 8) return@transaction false
+        if (key.isBlank() || key == "demo@aula-clara.local" || password.length < 8) return@transaction false
         val existing = dao.account(key)
         val id = if (register) {
             if (existing != null || name.isBlank()) return@transaction false
@@ -61,13 +61,13 @@ internal class RoomAgendaRepository(
             name = "Carlos Ortiz", email = demoEmail, salt = "", passwordHash = "",
         )).also { owner ->
             val types = defaultTypes(owner)
-            val subjects = listOf("Dise�o de apps", "Bases de datos", "Interacci�n", "Estad�stica")
+            val subjects = listOf("Diseño de apps", "Bases de datos", "Interacción", "Estadística")
                 .mapIndexed { color, title -> dao.insertSubject(SubjectEntity(owner = owner, name = title, color = color)) }
             val now = LocalDateTime.now()
-            listOf("Maquetado m�vil", "Informe de bases", "Lectura unidad 3").forEachIndexed { index, title ->
+            listOf("Maquetado móvil", "Informe de bases", "Lectura unidad 3").forEachIndexed { index, title ->
                 dao.insertDelivery(DeliveryEntity(owner = owner, title = title, subjectId = subjects[index],
                     typeId = types[if (index == 2) 2 else 0], due = now.plusDays((index * 2 + 1).toLong()).toString(),
-                    priority = if (index == 0) "HIGH" else "MEDIUM", notes = "Ejemplo editable de demostraci�n.", completed = false))
+                    priority = if (index == 0) "HIGH" else "MEDIUM", notes = "Ejemplo editable de demostración.", completed = false))
             }
         }
         dao.session(SessionEntity(accountId = id))

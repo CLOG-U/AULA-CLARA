@@ -34,7 +34,7 @@ internal fun SettingsScreen(
         if (granted) onReminders(true)
     }
     PageColumn {
-        PageTitle("Ajustes", "Personaliza tu agenda y tu sesi�n.")
+        PageTitle("Ajustes", "Personaliza tu agenda y tu sesión.")
         SectionLabel("APARIENCIA")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             listOf("Claro", "Oscuro", "Sistema").forEach { theme -> FilterChip(state.preferences.theme == theme, { onTheme(theme) }, label = { Text(theme) }) }
@@ -56,7 +56,7 @@ internal fun SettingsScreen(
                 }, Modifier.testTag("reminders_switch"))
             }
         }
-        Text("Se programan avisos para las entregas pendientes con m�s de 24 horas de anticipaci�n. Android puede retrasarlos por ahorro de bater�a.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Se programan avisos para las entregas pendientes con más de 24 horas de anticipación. Android puede retrasarlos por ahorro de batería.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (permissionDenied) Text("Permite las notificaciones en los ajustes de Android para activar los avisos.", color = MaterialTheme.colorScheme.error)
         SectionLabel("ENTREGAS")
         ChoiceField("Orden de entregas", state.preferences.order.label, DeliveryOrder.entries.map { it.label }, { onOrder(DeliveryOrder.entries[it]) })
@@ -66,15 +66,15 @@ internal fun SettingsScreen(
                 Text(state.session?.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
                 Text(state.session?.email.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton({ logout = true }, Modifier.testTag("sign_out"), colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
-                    Icon(AulaIcons.Logout, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Cerrar sesi�n")
+                    Icon(AulaIcons.Logout, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Cerrar sesión")
                 }
             }
         }
-        InfoBox("Tu agenda y tus preferencias se guardan en este dispositivo. Cerrar sesi�n conserva los datos para tu pr�ximo acceso.")
-        Text("Aula Clara � Etapa 4", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        InfoBox("Tu agenda y tus preferencias se guardan en este dispositivo. Cerrar sesión conserva los datos para tu próximo acceso.")
+        Text("Aula Clara · Etapa 4", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (logout) AlertDialog(onDismissRequest = { logout = false }, title = { Text("�Cerrar sesi�n?") },
-        text = { Text("Volver�s al acceso. Tus materias, entregas y preferencias seguir�n guardadas en este dispositivo.") },
-        confirmButton = { TextButton(onSignOut) { Text("Cerrar sesi�n") } }, dismissButton = { TextButton({ logout = false }) { Text("Cancelar") } })
+    if (logout) AlertDialog(onDismissRequest = { logout = false }, title = { Text("¿Cerrar sesión?") },
+        text = { Text("Volverás al acceso. Tus materias, entregas y preferencias seguirán guardadas en este dispositivo.") },
+        confirmButton = { TextButton(onSignOut) { Text("Cerrar sesión") } }, dismissButton = { TextButton({ logout = false }) { Text("Cancelar") } })
 }
 

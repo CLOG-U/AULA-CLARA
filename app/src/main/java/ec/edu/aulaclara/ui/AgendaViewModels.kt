@@ -82,10 +82,10 @@ internal class AuthViewModel(private val repository: AgendaRepository, private v
                 } else repository.authenticate(name, email, password, register)
                 if (!accepted) form.update { it.copy(error = if (register)
                     "No se pudo crear la cuenta. Revisa los datos o usa otro correo."
-                    else "Correo o contrase�a incorrectos.") }
+                    else "Correo o contraseña incorrectos.") }
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (_: Exception) {
-                form.update { it.copy(error = "No se pudo abrir la agenda. Int�ntalo de nuevo.") }
+                form.update { it.copy(error = "No se pudo abrir la agenda. Inténtalo de nuevo.") }
             } finally { form.update { it.copy(submitting = false) } }
         }
     }
@@ -179,14 +179,14 @@ internal class DeliveryDetailViewModel(private val repository: AgendaRepository,
         val delivery = repository.agenda.value.deliveries.find { it.id == id } ?: return
         val completed = !delivery.completed
         perform {
-            if (!repository.setCompleted(id, completed)) ScreenAction.Message("La entrega ya no est� disponible.")
+            if (!repository.setCompleted(id, completed)) ScreenAction.Message("La entrega ya no está disponible.")
             else ScreenAction.Message(if (completed) "Entrega completada" else "Entrega marcada como pendiente")
         }
     }
 
     fun delete() = perform {
         if (repository.deleteDelivery(id)) ScreenAction.Deleted
-        else ScreenAction.Message("La entrega ya no est� disponible.")
+        else ScreenAction.Message("La entrega ya no está disponible.")
     }
 }
 

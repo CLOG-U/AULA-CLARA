@@ -43,7 +43,7 @@ class RoomAgendaRepositoryTest {
         assertTrue(repo.authenticate("Ana", email, "ClaveSegura2026", true))
     }
     private suspend fun draft(): Delivery {
-        assertTrue(repo.saveCatalogItem(null, false, "Programaci�n", 2))
+        assertTrue(repo.saveCatalogItem(null, false, "Programación", 2))
         val state = repo.agenda.value
         return Delivery(0, "Proyecto Room", state.subjects.last().id, state.types.first().id,
             LocalDateTime.of(2026, 12, 20, 18, 0))
@@ -68,6 +68,7 @@ class RoomAgendaRepositoryTest {
     }
 
     @Test fun authenticationIsolatesAccountsAndSignOutKeepsStoredAgenda() = runBlocking {
+        assertFalse(repo.authenticate("Demo", "demo@aula-clara.local", "ClaveSegura2026", true))
         account()
         val draft = draft()
         val id = repo.saveDelivery(draft)!!
@@ -94,7 +95,7 @@ class RoomAgendaRepositoryTest {
         assertEquals(2, ids.toSet().size)
         assertFalse(repo.deleteCatalogItem(draft.subjectId, false))
         assertFalse(repo.deleteCatalogItem(draft.typeId, true))
-        assertTrue(repo.saveCatalogItem(draft.subjectId, false, "Desarrollo m�vil", 3))
+        assertTrue(repo.saveCatalogItem(draft.subjectId, false, "Desarrollo móvil", 3))
         assertTrue(repo.saveCatalogItem(draft.typeId, true, "Trabajo final", 0))
         ids.forEach { assertTrue(repo.deleteDelivery(it)) }
         assertTrue(repo.deleteCatalogItem(draft.subjectId, false))

@@ -38,7 +38,7 @@ class KeyboardInputTest {
         type("auth_email", email + "x")
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DEL)
         ui.onNodeWithTag("auth_email").assertTextContains(email)
-        ui.onNodeWithContentDescription("Mostrar contrase�a").performClick()
+        ui.onNodeWithContentDescription("Mostrar contraseña").performClick()
         type("auth_password", "Agenda2026")
         type("auth_confirmation", "Agenda2026")
         ui.onNodeWithTag("auth_submit").performScrollTo().performClick()

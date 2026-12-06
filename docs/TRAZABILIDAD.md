@@ -30,12 +30,12 @@ La navegación usa `rememberNavController`, `NavHost`, rutas explícitas y argum
 | Requisitos | Estado de implementación |
 |---|---|
 | RF01 | Apertura y selección del destino de acceso/inicio según la sesión. |
-| RF02–RF03 | Formularios y sesión demostrativa. Base de usuarios y autenticación real pendientes para otra etapa. |
-| RF04–RF05 | CRUD de materias y tipos en memoria, validación y confirmaciones. |
-| RF06–RF11 | Crear, ordenar, consultar, editar, eliminar y completar/reabrir entregas en memoria. |
+| RF02-RF03 | Registro y autenticación de cuentas locales con contraseña protegida; demostración separada. |
+| RF04-RF05 | CRUD de materias y tipos persistidos en Room, validación y confirmaciones. |
+| RF06-RF11 | Crear, ordenar, consultar, editar, eliminar y completar/reabrir entregas persistidas en Room. |
 | RF12 | Filtros por materia/estado, combinables con búsqueda. |
-| RF13 | Preferencias de sesión y recreación de actividad; persistencia con DataStore pendiente. |
-| RF14 | Vista previa de preferencia de aviso de 24 horas. Programación real pendiente. |
+| RF13 | Sesión, tema, avisos y orden persistidos en SQLite con Room. |
+| RF14 | Notificaciones locales con WorkManager para pendientes con aviso futuro de 24 horas; permiso en Android 13+. Android puede retrasar su ejecución. |
 | RF15 | Pendientes de lunes a domingo, excluyendo completadas. |
 | RF16 | Campos obligatorios, correo, longitud/coincidencia de contraseñas y duplicados de catálogos. |
 | RF17 | Protección en la interfaz y operaciones de estado al borrar catálogos asociados. |
@@ -48,4 +48,5 @@ La navegación usa `rememberNavController`, `NavHost`, rutas explícitas y argum
 - Ajustes del orden aplicados a la lista completa. El inicio mantiene próximos vencimientos.
 - Aviso fijo de 24 horas, como RF14; no se añaden intervalos sin un requisito.
 - Estado vencida derivado de la fecha y del estado pendiente, sin crear un tercer estado persistido.
-- Acceso de demostración y límites de persistencia visibles para evitar presentar funciones pendientes como completas.
+- Cuenta de demostración separada, cuentas locales verificadas y persistencia real. Se explicita que no existe sincronización remota ni recuperación de contraseña.
+

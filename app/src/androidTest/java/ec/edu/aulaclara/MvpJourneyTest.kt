@@ -52,7 +52,7 @@ class MvpJourneyTest {
         demo()
         capture("01-inicio")
         clickTag("new_delivery")
-        ui.onNodeWithTag("delivery_title").performTextInput("Prototipo de navegaci�n")
+        ui.onNodeWithTag("delivery_title").performTextInput("Prototipo de navegación")
         ui.onNodeWithTag("delivery_notes").performScrollTo().performTextInput("Revisar pantallas y comprobar todos los recorridos.")
         ui.activityRule.scenario.onActivity { activity ->
             val imm = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
@@ -62,7 +62,7 @@ class MvpJourneyTest {
         capture("02-formulario")
         clickTag("save_delivery")
         waitForTag("edit_delivery")
-        ui.onNodeWithText("Prototipo de navegaci�n").assertIsDisplayed()
+        ui.onNodeWithText("Prototipo de navegación").assertIsDisplayed()
         clickTag("edit_delivery")
         ui.onNodeWithTag("delivery_title").performTextReplacement("Prototipo de Aula Clara")
         clickTag("save_delivery")
@@ -87,16 +87,16 @@ class MvpJourneyTest {
     @Test fun emptyAccountCanCreateFirstSubjectAndDelivery() {
         ui.waitUntil(30_000) { ui.onAllNodesWithText("Crear cuenta").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Crear cuenta").performScrollTo().performClick()
-        ui.onNodeWithTag("register_name").performTextInput("Ana P�rez")
+        ui.onNodeWithTag("register_name").performTextInput("Ana Pérez")
         ui.onNodeWithTag("auth_email").performTextInput("ana${System.nanoTime()}@ejemplo.com")
         ui.onNodeWithTag("auth_password").performTextInput("Ejemplo2026")
-        ui.onNodeWithText("Confirmar contrase�a").performScrollTo().performTextInput("Ejemplo2026")
+        ui.onNodeWithText("Confirmar contraseña").performScrollTo().performTextInput("Ejemplo2026")
         clickTag("auth_submit")
         waitForText("Crear primera entrega")
         ui.onNodeWithText("Crear primera entrega").performScrollTo().performClick()
         ui.onNodeWithTag("delivery_title").performTextInput("Primera actividad")
         ui.onNodeWithText("Crear primera materia").performScrollTo().performClick()
-        ui.onNodeWithTag("catalog_name").performTextInput("Programaci�n")
+        ui.onNodeWithTag("catalog_name").performTextInput("Programación")
         clickTag("save_catalog")
         waitForTag("delivery_title")
         ui.onNodeWithTag("delivery_title").assertTextContains("Primera actividad")
@@ -108,7 +108,7 @@ class MvpJourneyTest {
     @Test fun linkedSubjectIsProtectedAndUnusedSubjectCanBeDeleted() {
         demo()
         ui.onNodeWithTag("nav_catalog").performClick()
-        ui.onNodeWithText("Dise�o de apps").performClick()
+        ui.onNodeWithText("Diseño de apps").performClick()
         ui.onNodeWithTag("delete_catalog").performScrollTo().assertIsNotEnabled()
         ui.onNodeWithContentDescription("Volver").performClick()
         clickTag("new_subject")
@@ -127,16 +127,16 @@ class MvpJourneyTest {
         ui.onNodeWithText("Ver todas").performScrollTo().performClick()
         ui.onNodeWithTag("delivery_search").performTextInput("unidad")
         ui.onNodeWithText("Lectura unidad 3").assertExists()
-        ui.onNodeWithText("Maquetado m�vil").assertDoesNotExist()
+        ui.onNodeWithText("Maquetado móvil").assertDoesNotExist()
         clickTag("open_filters")
         ui.onNodeWithText("Completadas").performClick()
         ui.onNodeWithText("Aplicar filtros").performScrollTo().performClick()
-        ui.onNodeWithText("No hay entregas que coincidan con tu b�squeda y filtros.").assertExists()
+        ui.onNodeWithText("No hay entregas que coincidan con tu búsqueda y filtros.").assertExists()
         ui.onNodeWithText("Mostrar todas").performClick()
         clickTag("new_delivery")
         ui.onNodeWithTag("delivery_title").performTextInput("Borrador sin guardar")
         ui.onNodeWithContentDescription("Volver").performClick()
-        ui.onNodeWithText("�Descartar cambios?").assertIsDisplayed()
+        ui.onNodeWithText("¿Descartar cambios?").assertIsDisplayed()
         ui.onNodeWithText("Seguir editando").performClick()
         ui.onNodeWithTag("delivery_title").assertTextContains("Borrador sin guardar")
     }
@@ -149,7 +149,7 @@ class MvpJourneyTest {
         clickTag("reminders_switch")
         ui.onNodeWithText("Avisos de entregas").assertIsDisplayed()
         clickTag("sign_out")
-        ui.onAllNodesWithText("Cerrar sesi�n").onLast().performClick()
+        ui.onAllNodesWithText("Cerrar sesión").onLast().performClick()
         waitForTag("login_demo")
         ui.onNodeWithTag("login_demo").assertExists()
     }
@@ -158,7 +158,7 @@ class MvpJourneyTest {
         demo()
         ui.activityRule.scenario.recreate()
         ui.waitUntil(30_000) { ui.onAllNodesWithText("Hola, Carlos").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithText("Maquetado m�vil").assertExists()
+        ui.onNodeWithText("Maquetado móvil").assertExists()
     }
 }
 

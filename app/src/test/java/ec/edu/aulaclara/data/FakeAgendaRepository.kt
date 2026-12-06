@@ -103,11 +103,11 @@ internal class FakeAgendaRepository : AgendaRepository {
             session = session,
             types = types,
             subjects = listOf(
-                Subject(1, "Dise�o de apps", 0), Subject(2, "Bases de datos", 1),
-                Subject(3, "Interacci�n", 2), Subject(4, "Estad�stica", 3),
+                Subject(1, "Diseño de apps", 0), Subject(2, "Bases de datos", 1),
+                Subject(3, "Interacción", 2), Subject(4, "Estadística", 3),
             ),
             deliveries = listOf(
-                Delivery(1, "Maquetado m�vil", 1, 1, today.plusDays(1).atTime(18, 0), Priority.HIGH, "Revisar pantallas y flujo principal."),
+                Delivery(1, "Maquetado móvil", 1, 1, today.plusDays(1).atTime(18, 0), Priority.HIGH, "Revisar pantallas y flujo principal."),
                 Delivery(2, "Informe de bases", 2, 1, today.plusDays(3).atTime(20, 0), Priority.MEDIUM, "Incluir el diagrama de relaciones."),
                 Delivery(3, "Lectura unidad 3", 3, 3, today.plusWeeks(1).atTime(16, 0), Priority.LOW),
             ),
