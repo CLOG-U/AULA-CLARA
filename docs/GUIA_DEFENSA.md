@@ -1,43 +1,38 @@
-# Guía de explicación y revisión
+# Sustentaci�n de Aula Clara - Etapa 4
 
-## Qué problema resuelve
+## Explicaci�n breve
 
-Aula Clara reúne entregas dispersas entre aula virtual y mensajes. Permite identificar próximos vencimientos y registrar una actividad con materia, tipo, prioridad y notas.
+Aula Clara organiza entregas por materia, tipo, fecha y prioridad. La aplicaci�n usa MVVM: Compose muestra estado, los ViewModels procesan acciones y AgendaRepository abstrae SQLite con Room. El repositorio es la fuente �nica de verdad.
 
-## Cómo explicar el código
+## Mostrar el c�digo
 
-1. **MainActivity**: punto de entrada de Android, abre la interfaz Compose.
-2. **AulaClaraApp**: crea estado, tema y NavController; declara destinos y barra inferior.
-3. **AgendaState**: listas observables y preferencias de la demostración. `rememberSaveable` y un Saver restauran la sesión al recrear la actividad; no hay base de datos.
-4. **AgendaRules**: búsqueda, filtros, orden, conteo semanal y comprobación de relaciones antes de borrar.
-5. **Screens**: reciben estado y funciones de navegación; formularios con validación y confirmaciones.
-6. **Theme / Components**: paleta, tipografía, formas y controles compartidos Material 3.
-7. **Ícono**: libro con marca de verificación, vector y recursos adaptativos para el launcher.
+1. data/local/AgendaDatabase.kt: cinco tablas, claves for�neas, DAO y lectura reactiva con Flow.
+2. data/RoomAgendaRepository.kt: validaci�n, transacciones, Dispatchers.IO y StateFlow compartido.
+3. di/AulaClaraApplication.kt: una instancia de repositorio para todos los ViewModels.
+4. ui/AgendaViewModels.kt y EditorViewModels.kt: estado de pantalla, viewModelScope y acciones.
+5. reminders/AgendaReminders.kt: planificaci�n persistente con WorkManager y notificaciones locales.
 
-## Recorrido sugerido para la revisión
+## Demostraci�n
 
-Explorar demostración → Inicio → Nueva entrega → Guardar → Editar → Completar → Ver todas → Filtrar → Materias → intentar borrar una materia asociada → crear y borrar una materia libre → Ajustes → cambiar tema → cerrar sesión.
+Crear una cuenta y una materia; registrar, editar y completar una entrega. Cerrar y reabrir la aplicaci�n para comprobar persistencia. Cerrar sesi�n y entrar con otra cuenta para comprobar aislamiento. Volver a la primera cuenta y comprobar que conserva sus datos. Probar filtros, tema y protecci�n al borrar materias vinculadas.
 
-Después iniciar una sesión vacía y demostrar que crear la primera materia no pierde el borrador de una entrega.
+Los avisos se habilitan con permiso de Android. Para comprobar la programaci�n se usa una entrega a m�s de 24 horas y Background Task Inspector. WorkManager no garantiza una alarma exacta; Android puede retrasar el trabajo.
 
-## Preguntas habituales
+## Preguntas frecuentes
 
-**¿Por qué no Room ni ViewModel?** La consigna de esta etapa se centra en pantallas y navegación y no pide presentar esos elementos de arquitectura. Se reservan para la implementación posterior.
+**�Qu� cambi� desde la etapa 3?** El repositorio en memoria se sustituy� por Room. Las transacciones guardan datos reales en disco y el estado de interfaz sigue deriv�ndose del repositorio.
 
-**¿El acceso es real?** No. El formulario comprueba formato, longitud y confirmación; abre una sesión de demostración. No verifica identidad ni guarda contraseñas.
+**�Por qu� Room?** Permite usar la agenda sin internet, conservar datos y evitar depender de un servicio remoto. No hay claves de API que configurar.
 
-**¿Los avisos funcionan en segundo plano?** No. En esta etapa se demuestra la preferencia visual de 24 horas. La programación y los permisos se implementarán después.
+**�C�mo se protege la interfaz?** Cada operaci�n de datos y el c�lculo de credenciales se ejecutan en IO. El ViewModel usa viewModelScope, y Compose recoge StateFlow respetando el ciclo de vida.
 
-**¿Cómo se evita borrar datos relacionados?** Se cuentan las entregas asociadas, se deshabilita la acción y las funciones de borrado vuelven a comprobar la regla.
+**�C�mo se protegen los datos?** Cuentas separadas, consultas parametrizadas, comprobaci�n de pertenencia, claves for�neas, contrase�as con sal y PBKDF2, backup desactivado y sin secretos de servicios externos.
 
-**¿Se guardan los datos?** Durante la sesión y recreación de actividad. No se garantiza almacenamiento permanente tras cerrar/forzar la app. Cerrar sesión limpia el contenido.
+**�Se pierde la agenda al cerrar sesi�n?** No. Solo se desactiva la sesi�n. Los datos siguen en SQLite para el siguiente acceso.
 
-**¿Qué significa cada pantalla P01–P20?** Algunas son destinos y otras estados o diálogos. La tabla de trazabilidad explica dónde encontrar cada una.
+**�El acceso usa un servidor?** No. Verifica una cuenta local a la instalaci�n. No hay sincronizaci�n remota ni recuperaci�n de contrase�a.
 
-## Responsabilidades de entrega
+**�Qu� se prob�?** Consultar el workflow del commit: compila el APK y ejecuta las pruebas de reglas, Room en disco y recorridos Compose con capturas. Las pruebas instrumentadas y la entrega de notificaciones requieren un dispositivo o emulador.
 
-- Confirmar los integrantes reales; no atribuir participación que no ocurrió.
-- Cada integrante debe registrar su propia contribución en Git y entenderla.
-- Revisar el Word unificado, su repositorio y las capturas.
-- Cada estudiante sube su Word a Moodle en la fecha indicada en el aula virtual.
-- El código preparado y las capturas no sustituyen entrevistas de usuarios; estas no se han realizado como parte de esta implementación.
+El Word y PDF se entregan fuera del repositorio. Cada estudiante debe registrar sus propias contribuciones, conocer el proyecto y subir personalmente el Word a Moodle.
+

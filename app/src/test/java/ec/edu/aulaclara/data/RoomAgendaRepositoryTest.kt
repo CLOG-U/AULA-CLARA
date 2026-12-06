@@ -3,6 +3,7 @@ package ec.edu.aulaclara.data
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import ec.edu.aulaclara.data.local.AgendaDatabase
+import androidx.room.withTransaction
 import java.time.LocalDateTime
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -106,7 +107,14 @@ class RoomAgendaRepositoryTest {
         val changed = async(start = CoroutineStart.UNDISPATCHED) {
             withTimeout(10_000) { repo.agenda.first { state -> state.deliveries.any { it.id == id && it.completed } } }
         }
-        assertTrue(repo.setCompleted(id, true))
+        // Change SQLite directly to prove DAO invalidation reaches the repository's Flow.
+        withContext(Dispatchers.IO) {
+            db.withTransaction {
+                val dao = db.agendaDao()
+                val item = dao.active()!!.deliveries.first { it.id == id }
+                dao.updateDelivery(item.copy(completed = true))
+            }
+        }
         assertTrue(changed.await().deliveries.first { it.id == id }.completed)
         assertTrue(repo.deleteDelivery(id))
         repo.signOut(); repo.signIn("", "", true)

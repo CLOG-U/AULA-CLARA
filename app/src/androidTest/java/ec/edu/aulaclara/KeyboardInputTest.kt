@@ -34,9 +34,10 @@ class KeyboardInputTest {
         ui.waitUntil(30_000) { ui.onAllNodesWithTag("auth_email").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Crear cuenta").performScrollTo().performClick()
         type("register_name", "teclado")
-        type("auth_email", "teclado@ejemplo.comx")
+        val email = "teclado${System.nanoTime()}@ejemplo.com"
+        type("auth_email", email + "x")
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DEL)
-        ui.onNodeWithTag("auth_email").assertTextContains("teclado@ejemplo.com")
+        ui.onNodeWithTag("auth_email").assertTextContains(email)
         ui.onNodeWithContentDescription("Mostrar contrase�a").performClick()
         type("auth_password", "Agenda2026")
         type("auth_confirmation", "Agenda2026")
