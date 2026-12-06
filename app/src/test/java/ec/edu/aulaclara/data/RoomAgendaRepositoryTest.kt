@@ -1,6 +1,7 @@
 package ec.edu.aulaclara.data
 
 import android.content.Context
+import ec.edu.aulaclara.di.AulaClaraApplication
 import androidx.test.core.app.ApplicationProvider
 import ec.edu.aulaclara.data.local.AgendaDatabase
 import androidx.room.withTransaction
@@ -37,7 +38,10 @@ class RoomAgendaRepositoryTest {
         scope.coroutineContext[Job]!!.cancelAndJoin()
         db.close()
     }
-    @After fun cleanup() = runBlocking { close(); context.deleteDatabase(file); Unit }
+    @After fun cleanup() = runBlocking {
+        close(); context.deleteDatabase(file)
+        (context as AulaClaraApplication).shutdown()
+    }
 
     private suspend fun account(email: String = "ana@ejemplo.com") {
         assertTrue(repo.authenticate("Ana", email, "ClaveSegura2026", true))

@@ -11,17 +11,33 @@ import ec.edu.aulaclara.data.local.AgendaDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import ec.edu.aulaclara.reminders.AgendaReminders
 
 class AulaClaraApplication : Application() {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val database by lazy { AgendaDatabase.open(this) }
     private val repository: AgendaRepository by lazy {
-        RoomAgendaRepository(AgendaDatabase.open(this), applicationScope)
+        RoomAgendaRepository(database, applicationScope)
     }
 
     override fun onCreate() {
         super.onCreate()
         AgendaReminders(this, repository, applicationScope)
+    }
+
+    // Android terminates the process directly; test runtimes explicitly dispose resources.
+    internal suspend fun shutdown() = withContext(Dispatchers.IO) {
+        applicationScope.coroutineContext[Job]!!.cancelAndJoin()
+        database.close()
+    }
+
+    override fun onTerminate() {
+        runBlocking(Dispatchers.IO) { shutdown() }
+        super.onTerminate()
     }
 
     internal inline fun <reified T : ViewModel> factory(

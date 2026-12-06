@@ -5,6 +5,9 @@ import android.graphics.Canvas
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Rule
+import org.junit.After
+import ec.edu.aulaclara.di.AulaClaraApplication
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +22,9 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ComposeMvpTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    @After fun releaseApplicationResources() = runBlocking {
+        (ui.activity.application as AulaClaraApplication).shutdown()
+    }
 
     private fun demo() {
         ui.waitUntil(30_000) { ui.onAllNodesWithTag("login_demo").fetchSemanticsNodes().isNotEmpty() }
