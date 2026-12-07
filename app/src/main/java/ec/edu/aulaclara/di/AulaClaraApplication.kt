@@ -16,8 +16,11 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import ec.edu.aulaclara.reminders.AgendaReminders
+import androidx.work.Configuration
 
-class AulaClaraApplication : Application() {
+class AulaClaraApplication : Application(), Configuration.Provider {
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().build()
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val storage = lazy { AgendaDatabase.open(this) }
     private val database by storage
