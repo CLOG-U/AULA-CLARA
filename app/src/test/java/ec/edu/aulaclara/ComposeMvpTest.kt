@@ -90,6 +90,8 @@ class ComposeMvpTest {
         click("new_subject")
         ui.onNodeWithTag("catalog_name").performTextInput("Redes")
         click("save_catalog")
+        // SQLite writes run on real IO; wait for the destination, not the editor's matching text.
+        waitForTag("subjects_tab")
         waitForText("Redes")
         ui.onNodeWithText("Redes").assertExists()
         ui.onNodeWithTag("types_tab").performClick()
