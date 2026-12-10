@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: aula-clara-api
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: aula-clara-db
+          property: connectionString
+      - key: MOODLE_URL
+        value: https://aulavirtualmoodle.uleam.edu.ec
+      - key: MOODLE_TIMEZONE
+        value: America/Guayaquil
+
+databases:
+  - name: aula-clara-db
+    plan: free
+    ipAllowList: []

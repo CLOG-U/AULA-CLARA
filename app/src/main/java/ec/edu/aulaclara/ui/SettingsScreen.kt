@@ -25,6 +25,7 @@ internal fun SettingsScreen(
     onReminders: (Boolean) -> Unit,
     onOrder: (DeliveryOrder) -> Unit,
     onSignOut: () -> Unit,
+    onMoodle: () -> Unit,
 ) {
     var logout by rememberSaveable { mutableStateOf(false) }
     var permissionDenied by rememberSaveable { mutableStateOf(false) }
@@ -60,6 +61,9 @@ internal fun SettingsScreen(
         if (permissionDenied) Text("Permite las notificaciones en los ajustes de Android para activar los avisos.", color = MaterialTheme.colorScheme.error)
         SectionLabel("ENTREGAS")
         ChoiceField("Orden de entregas", state.preferences.order.label, DeliveryOrder.entries.map { it.label }, { onOrder(DeliveryOrder.entries[it]) })
+        state.session?.let {
+            OutlinedButton(onMoodle, Modifier.fillMaxWidth()) { Text("Moodle") }
+        }
         SectionLabel("CUENTA LOCAL")
         OutlinedCard(colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {

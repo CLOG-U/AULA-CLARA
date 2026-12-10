@@ -48,6 +48,17 @@ class MvpJourneyTest {
         bitmap.recycle()
     }
 
+    @Test fun moodleRegistrationIsAccessibleFromSettings() {
+        demo()
+        ui.onNodeWithTag("nav_settings").performClick()
+        ui.onNodeWithText("Moodle").performScrollTo().performClick()
+        waitForText("Consulta hasta tres tareas pendientes.")
+        ui.onNodeWithText("Crear cuenta de integración").performScrollTo().performClick()
+        ui.onNodeWithText("Registrar cuenta").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithText("Volver a ajustes").performScrollTo().performClick()
+        waitForText("Ajustes")
+    }
+
     @Test fun createEditCompleteAndDeleteDelivery() {
         demo()
         capture("01-inicio")

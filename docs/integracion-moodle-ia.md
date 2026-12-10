@@ -1,0 +1,40 @@
+# Plan de integración de Moodle e IA
+
+## Parte 1 · Cuenta y consulta
+
+- Desplegar un backend HTTPS en Render con PostgreSQL para las cuentas y sesiones de integración. Mantener Room como almacenamiento de la agenda en Android.
+- Desde **Ajustes → Moodle**, crear o iniciar una cuenta de integración vinculada al correo de la agenda local. Cada cuenta tiene su sesión de servidor.
+- Consultar Moodle con el MCP mediante una conexión individual. El piloto usa las credenciales de Moodle durante la consulta y las descarta al finalizar. La institución se configura en el servidor.
+- Devolver hasta **tres tareas pendientes por cuenta**. Probar el aislamiento de dos cuentas, credenciales incorrectas, una consulta parcial y un resultado con más de tres tareas.
+- Revisar el flujo en un dispositivo virtual mediante Android Studio antes de pasar al teléfono físico.
+
+## Parte 2 · Importación y chat
+
+- Exponer materias con su ID de Moodle. Mostrar materias y tareas para que el estudiante elija cuáles incorporar. Aplicar en servidor un máximo de **tres tareas de Moodle importadas por cuenta** y reutilizar los IDs para actualizar sin duplicados. Las entregas manuales siguen su flujo habitual.
+- Mostrar consigna, rúbrica y anexos en el detalle. Resolver prórrogas y fechas sin zona horaria antes de programar recordatorios.
+- Integrar la API de IA en el backend. Ofrecer **Obtener recomendaciones** y **Generar con IA**, con un chat por tarea importada, borrador revisable y visualización de PDF o descarga de DOCX. Guardar la clave de IA en las variables de Render. Definir la cuota de mensajes cuando se conozcan los límites del proveedor.
+
+## Parte 3 · Entrega
+
+- Elegir un archivo y confirmar la tarea y la versión antes de subirlo. Consultar el estado después de subir y mostrar si quedó como borrador o enviado.
+- Validar con una actividad de prueba los tipos de archivo, las prórrogas y los casos en que Moodle exige enviar para calificar o aceptar una declaración. Presentar el paso pendiente en Moodle cuando el campus lo requiera.
+- Repetir el recorrido completo en el emulador y, cuando esté disponible, en un teléfono real.
+
+## Preparar y verificar la parte 1
+
+El Blueprint [render.yaml](../render.yaml) define un servicio web Docker y PostgreSQL en Render. El servicio usa el commit fijado del MCP e instala Chromium en la imagen. El piloto usa el plan gratuito y la instancia ULEAM indicada en el instalador del MCP. Para otra institución se cambia `MOODLE_URL` y, si corresponde, `MOODLE_TIMEZONE` en Render. La base gratuita de Render tiene vencimiento y el servicio web puede suspenderse tras un periodo sin tráfico. Para el piloto se debe usar una cuenta de prueba autorizada por la institución.
+
+Para ejecutar el mismo backend en la computadora donde corre Android Studio, desde el directorio `backend`:
+
+```bash
+uv sync --locked
+uv run playwright install chromium
+DATABASE_URL=sqlite:///./aula-clara.db MOODLE_URL=https://aulavirtualmoodle.uleam.edu.ec \
+  uv run uvicorn aulaclara.api:render_app --factory --host 127.0.0.1 --port 8000
+```
+
+1. En Android Studio, abrir el repositorio y ejecutar `app` con la variante `debug` en un dispositivo virtual Android API 26 o posterior. El emulador accede al backend local en `10.0.2.2:8000`.
+2. Para probar Render, añadir `AULA_CLARA_API_URL=https://URL-DE-TU-SERVICIO` a `local.properties` (usar el origen del servicio), sincronizar Gradle y volver a ejecutar. Usar la dirección HTTPS también para la futura prueba con teléfono.
+3. Ingresar a la agenda y elegir **Ajustes → Moodle → Crear cuenta de integración**. Crear una contraseña de Aula Clara de al menos 12 caracteres. La sesión remota se conserva en memoria mientras se usa la app y vence en el servidor tras 12 horas. La sesión de Room conserva su flujo local.
+4. Ingresar el usuario y la contraseña de la cuenta de prueba de Moodle. Verificar que **Consultar tareas** muestre hasta tres. Si Microsoft solicita verificación adicional, el piloto informa que no pudo completar el acceso. La consulta usa un proceso MCP aislado y descarta las credenciales y archivos temporales al finalizar.
+5. Cerrar la sesión de integración y probar otra cuenta. Para verificar el servidor sin Moodle real, ejecutar `uv run --locked pytest -q` desde `backend`.

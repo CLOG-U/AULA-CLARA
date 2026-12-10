@@ -140,10 +140,16 @@ fun AulaClaraApp() {
                     val vm = agendaViewModel(::SettingsViewModel)
                     val screenState by vm.uiState.collectAsStateWithLifecycle()
                     val action by vm.action.collectAsStateWithLifecycle()
-                    SettingsScreen(screenState, vm::setTheme, vm::setReminders, vm::setOrder, vm::signOut)
+                    SettingsScreen(screenState, vm::setTheme, vm::setReminders, vm::setOrder, vm::signOut,
+                        onMoodle = { nav.navigate("moodle") })
                     HandleAction(action, vm::acknowledge) { result ->
                         if (result is ScreenAction.Message) notify(result.text)
                     }
+                }
+                composable("moodle") {
+                    val vm = agendaViewModel(::SettingsViewModel)
+                    val account by vm.uiState.collectAsStateWithLifecycle()
+                    account.session?.let { MoodleRoute(it.email, nav.getBackStackEntry("home"), back) }
                 }
             }
             // Reserve measured space: messages must not intercept the bottom actions
