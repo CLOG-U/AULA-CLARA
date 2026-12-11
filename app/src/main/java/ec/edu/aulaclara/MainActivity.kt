@@ -1,15 +1,17 @@
 package ec.edu.aulaclara
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.browser.auth.AuthTabIntent
+import androidx.browser.customtabs.CustomTabsClient
+import androidx.browser.customtabs.CustomTabsService
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import ec.edu.aulaclara.data.remote.AULA_CLARA_CALLBACK
 import ec.edu.aulaclara.data.remote.MOODLE_CALLBACK
 import ec.edu.aulaclara.data.remote.MoodleApi
 import ec.edu.aulaclara.data.remote.MoodleSessionStore
@@ -45,14 +47,27 @@ class MainActivity : ComponentActivity() {
         readCallback(intent)
     }
 
-    private fun startInstitutionalLogin() = moodle.start { url ->
-        val uri = Uri.parse(url)
-        check(uri.scheme == "https")
-        AuthTabIntent.Builder().build().launch(authentication, uri, MOODLE_CALLBACK)
+    private fun startInstitutionalLogin() {
+        val service = Intent(CustomTabsService.ACTION_CUSTOM_TABS_CONNECTION)
+        val browsers = packageManager.queryIntentServices(service, 0).map { it.serviceInfo.packageName }
+        val authBrowsers = packageManager.queryIntentServices(service.addCategory(CustomTabsService.CATEGORY_AUTH_TAB), 0)
+            .map { it.serviceInfo.packageName }
+        val browser = CustomTabsClient.getPackageName(this, authBrowsers, true)
+            ?: CustomTabsClient.getPackageName(this, browsers)
+        if (browser == null) {
+            moodle.browserUnavailable()
+            return
+        }
+        moodle.start { uri ->
+            val tab = AuthTabIntent.Builder().build()
+            tab.intent.setPackage(browser)
+            tab.launch(authentication, uri, MOODLE_CALLBACK)
+        }
     }
 
     private fun readCallback(intent: Intent) {
-        if (intent.action != Intent.ACTION_VIEW || intent.data?.scheme != MOODLE_CALLBACK) return
+        val scheme = intent.data?.scheme
+        if (intent.action != Intent.ACTION_VIEW || (scheme != MOODLE_CALLBACK && scheme != AULA_CLARA_CALLBACK)) return
         val callback = intent.dataString
         intent.data = null
         callback?.let(moodle::finish)

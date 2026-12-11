@@ -10,8 +10,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal const val MOODLE_CALLBACK = "ec.edu.aulaclara.auth"
-
 internal data class MoodleCourse(val id: Long, val name: String)
 
 internal data class MoodleTask(
@@ -23,8 +21,6 @@ internal data class MoodleTask(
 )
 
 internal class MoodleLogin(val profile: InstitutionalProfile, val token: String, val moodleToken: String)
-
-internal data class BrowserLogin(val url: String, val passport: String)
 
 internal data class TutorStatus(
     val remaining: Int,

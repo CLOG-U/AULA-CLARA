@@ -59,13 +59,14 @@ class MvpJourneyTest {
             BuildConfig.AULA_CLARA_API_URL == "http://10.0.2.2:8000")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val auth = runBlocking { MoodleApi(BuildConfig.AULA_CLARA_API_URL).start() }
-        MoodleSessionStore(context).passport = auth.passport
+        MoodleSessionStore(context).pendingLogin = auth.challenge
         val site = "https://moodle.example.com"
         val challenge = MessageDigest.getInstance("MD5")
-            .digest((site + auth.passport).toByteArray()).joinToString("") { "%02x".format(it) }
+            .digest((site + auth.challenge.passport).toByteArray()).joinToString("") { "%02x".format(it) }
         val callback = Base64.encodeToString(("$challenge:::" + "A".repeat(32)).toByteArray(), Base64.NO_WRAP)
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$MOODLE_CALLBACK://token=$callback"), context,
-            MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$MOODLE_CALLBACK://token=$callback"))
+            .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         awaitMoodleText("Hola, Estudiante")
         ui.onNodeWithTag("home_moodle").performScrollTo().performClick()
         awaitMoodleText("Elegir materias y tareas")

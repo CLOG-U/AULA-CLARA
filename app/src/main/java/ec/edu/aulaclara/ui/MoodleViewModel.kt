@@ -1,12 +1,12 @@
 package ec.edu.aulaclara.ui
 
+import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ec.edu.aulaclara.data.AgendaRepository
 import ec.edu.aulaclara.data.remote.ApiError
-import ec.edu.aulaclara.data.remote.MOODLE_CALLBACK
 import ec.edu.aulaclara.data.remote.MoodleApi
 import ec.edu.aulaclara.data.remote.MoodleCatalog
 import ec.edu.aulaclara.data.remote.MoodleLogin
@@ -42,15 +42,16 @@ internal class MoodleViewModel(
     private var lastSyncOwner: String? = null
     private var lastSyncAt = 0L
 
-    fun start(launchBrowser: (String) -> Unit) {
+    fun start(launchBrowser: (Uri) -> Unit) {
         if (state.value.signingIn) return
         mutableState.update { it.copy(signingIn = true, error = null) }
         viewModelScope.launch {
             try {
                 val start = api.start()
-                store.passport = start.passport
+                store.pendingLogin = start.challenge
                 launchBrowser(start.url)
             } catch (error: Exception) {
+                store.pendingLogin = null
                 showError(error)
             } finally {
                 mutableState.update { it.copy(signingIn = false) }
@@ -58,15 +59,17 @@ internal class MoodleViewModel(
         }
     }
 
+    fun browserUnavailable() = showError(ActivityNotFoundException())
+
     fun finish(uri: String) {
-        val prefix = "${MOODLE_CALLBACK}://token="
-        if (!uri.startsWith(prefix) || state.value.signingIn) return
-        val passport = store.passport ?: return
-        store.passport = null
+        if (state.value.signingIn) return
+        val challenge = store.pendingLogin ?: return
+        val result = challenge.resultFor(uri) ?: return
+        store.pendingLogin = null
         mutableState.update { it.copy(signingIn = true, error = null) }
         viewModelScope.launch {
             try {
-                val session = api.finish(passport, Uri.decode(uri.removePrefix(prefix)))
+                val session = api.finish(challenge.passport, result)
                 withContext(Dispatchers.IO) { store.save(session) }
                 repository.signInInstitutional(session.profile)
                 mutableState.value = MoodleUiState(signingIn = true)
@@ -172,8 +175,13 @@ internal class MoodleViewModel(
 
     private fun showError(error: Exception) {
         if (error is CancellationException) throw error
+        val message = when (error) {
+            is ActivityNotFoundException -> "Para iniciar sesión, instala Chrome u otro navegador compatible con pestañas personalizadas. En Android Studio, puedes usar un emulador con Google Play."
+            is ApiError -> error.message
+            else -> "No se pudo conectar con Aula Clara."
+        }
         mutableState.update { state ->
-            state.copy(error = (error as? ApiError)?.message ?: "No se pudo conectar con Aula Clara.",
+            state.copy(error = message,
                 needsLogin = state.needsLogin || (error is ApiError && error.status in listOf(401, 403)))
         }
     }

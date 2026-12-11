@@ -17,9 +17,16 @@ internal class MoodleSessionStore(context: Context) {
     private val alias = "aulaclara-moodle-session"
 
     // Persists the one-use challenge across leaving and re-entering the app in the browser.
-    var passport: String?
-        get() = preferences.getString("passport", null)
-        set(value) { preferences.edit().putString("passport", value).apply() }
+    var pendingLogin: MoodleLoginChallenge?
+        get() {
+            val passport = preferences.getString("passport", null) ?: return null
+            val digest = preferences.getString("passport_digest", null) ?: return null
+            return MoodleLoginChallenge(passport, digest)
+        }
+        set(value) {
+            preferences.edit().putString("passport", value?.passport)
+                .putString("passport_digest", value?.digest).apply()
+        }
 
     fun save(login: MoodleLogin) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")

@@ -6,6 +6,8 @@ En Android, **Continuar con Microsoft** abre el inicio de sesión móvil oficial
 
 El backend verifica un desafío de un solo uso y comprueba el token con el sitio de Moodle configurado. La contraseña se escribe en Microsoft. Android guarda los tokens cifrados con Android Keystore y Aula Clara vincula cada sesión de su API al token con el que se abrió.
 
+Para probar el acceso en Android Studio, usa un emulador con **Google Play** y una versión actualizada de **Chrome**. El inicio de sesión usa una pestaña del navegador que puede devolver el enlace `moodlemobile://` a Aula Clara. WebView Browser Tester muestra `ERR_UNKNOWN_URL_SCHEME` al recibir ese enlace.
+
 Para cambiar de institución, configura `MOODLE_URL` en Render. El sitio debe habilitar el servicio móvil de Moodle y el acceso por navegador. Una cuenta de prueba institucional permite validar el regreso de Microsoft a la app.
 
 ## Importación y seguimiento
