@@ -23,6 +23,9 @@ services:
     branch: main
     buildCommand: "true"
     staticPublishPath: ./descargas
+    buildFilter:
+      paths:
+        - descargas/**
     headers:
       - path: /Aula-Clara-Android.apk
         name: Content-Disposition

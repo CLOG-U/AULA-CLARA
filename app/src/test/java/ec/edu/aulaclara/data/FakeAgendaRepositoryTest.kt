@@ -13,7 +13,7 @@ import org.junit.Test
 class FakeAgendaRepositoryTest {
     @Test fun concurrentConsumersKeepDeliveryAndCatalogConsistent() = runBlocking {
         val repository = FakeAgendaRepository()
-        repository.signIn("Ana", "ana@ejemplo.com", false)
+        repository.signInInstitutional(InstitutionalProfile("ana", "Ana", "ana", "ana@ejemplo.com"))
         assertTrue(repository.saveCatalogItem(null, false, "Programación", 0))
         val subject = repository.agenda.value.subjects.single()
         val draft = Delivery(0, "Proyecto", subject.id, 1, LocalDateTime.of(2026, 11, 25, 18, 0))

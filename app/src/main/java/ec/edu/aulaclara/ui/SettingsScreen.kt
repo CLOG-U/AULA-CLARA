@@ -64,7 +64,7 @@ internal fun SettingsScreen(
         state.session?.let {
             OutlinedButton(onMoodle, Modifier.fillMaxWidth()) { Text("Moodle") }
         }
-        SectionLabel("CUENTA LOCAL")
+        SectionLabel("CUENTA")
         OutlinedCard(colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text(state.session?.name.orEmpty(), style = MaterialTheme.typography.titleMedium)

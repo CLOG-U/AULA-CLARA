@@ -106,9 +106,13 @@ class RoomAgendaRepositoryTest {
         assertTrue(repo.deleteCatalogItem(draft.typeId, true))
     }
 
-    @Test fun flowPublishesCommittedChangesAndDemoDoesNotReseedDeletedData() = runBlocking {
-        repo.signIn("", "", true)
-        val id = repo.agenda.value.deliveries.first().id
+    @Test fun flowPublishesCommittedChangesAndInstitutionalLoginRetainsAgenda() = runBlocking {
+        account()
+        val profile = InstitutionalProfile("moodle-1", "Ana", "ana", repo.agenda.value.session!!.email)
+        val id = repo.saveDelivery(draft())!!
+        repo.signInInstitutional(profile)
+        assertTrue(repo.saveMoodleCache(profile.id, "{fixture}"))
+        assertFalse(repo.saveMoodleCache("other", "unrelated"))
         val changed = async(start = CoroutineStart.UNDISPATCHED) {
             withTimeout(10_000) { repo.agenda.first { state -> state.deliveries.any { it.id == id && it.completed } } }
         }
@@ -122,8 +126,9 @@ class RoomAgendaRepositoryTest {
         }
         assertTrue(changed.await().deliveries.first { it.id == id }.completed)
         assertTrue(repo.deleteDelivery(id))
-        repo.signOut(); repo.signIn("", "", true)
-        assertEquals(2, repo.agenda.value.deliveries.size)
+        repo.signOut(); repo.signInInstitutional(profile)
+        assertEquals("{fixture}", repo.agenda.value.moodleCache)
+        assertEquals(0, repo.agenda.value.deliveries.size)
         assertFalse(repo.agenda.value.deliveries.any { it.id == id })
     }
 }

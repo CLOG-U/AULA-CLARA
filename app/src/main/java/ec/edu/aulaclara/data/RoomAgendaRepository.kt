@@ -54,23 +54,27 @@ internal class RoomAgendaRepository(
         true
     }
 
-    override suspend fun signIn(name: String, email: String, sample: Boolean) = transaction {
-        require(sample) { "Use authenticate for local accounts" }
-        val demoEmail = "demo@aula-clara.local"
-        val id = dao.account(demoEmail)?.id ?: dao.insertAccount(AccountEntity(
-            name = "Carlos Ortiz", email = demoEmail, salt = "", passwordHash = "",
-        )).also { owner ->
-            val types = defaultTypes(owner)
-            val subjects = listOf("Diseño de apps", "Bases de datos", "Interacción", "Estadística")
-                .mapIndexed { color, title -> dao.insertSubject(SubjectEntity(owner = owner, name = title, color = color)) }
-            val now = LocalDateTime.now()
-            listOf("Maquetado móvil", "Informe de bases", "Lectura unidad 3").forEachIndexed { index, title ->
-                dao.insertDelivery(DeliveryEntity(owner = owner, title = title, subjectId = subjects[index],
-                    typeId = types[if (index == 2) 2 else 0], due = now.plusDays((index * 2 + 1).toLong()).toString(),
-                    priority = if (index == 0) "HIGH" else "MEDIUM", notes = "Ejemplo editable de demostración.", completed = false))
-            }
+    override suspend fun signInInstitutional(profile: InstitutionalProfile) = transaction {
+        val email = profile.email?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        val local = email?.let(dao::account)
+        val existing = dao.institutionalAccount(profile.id)
+            ?: local?.takeIf { it.institutionalId == null }
+        val id = if (existing != null) {
+            dao.updateAccount(existing.copy(name = profile.name, institutionalId = profile.id,
+                institutionalLogin = profile.login))
+            existing.id
+        } else {
+            dao.insertAccount(AccountEntity(name = profile.name, email = if (local == null && email != null) email
+                else "moodle-${profile.id}@aulaclara.invalid", salt = "", passwordHash = "",
+                institutionalId = profile.id, institutionalLogin = profile.login)).also { defaultTypes(it) }
         }
         dao.session(SessionEntity(accountId = id))
+    }
+
+    override suspend fun saveMoodleCache(accountId: String, cache: String): Boolean = transaction {
+        val active = dao.active()?.account?.takeIf { it.institutionalId == accountId } ?: return@transaction false
+        dao.updateAccount(active.copy(moodleCache = cache))
+        true
     }
 
     private fun defaultTypes(owner: Long) = listOf("Proyecto", "Examen", "Lectura")
@@ -137,11 +141,13 @@ internal class RoomAgendaRepository(
 
     private fun AccountSnapshot?.toAgenda(): Agenda {
         val snapshot = this ?: return Agenda()
-        return Agenda(session = Session(snapshot.account.name, snapshot.account.email),
+        return Agenda(session = Session(snapshot.account.name, snapshot.account.institutionalLogin ?: snapshot.account.email,
+            snapshot.account.institutionalId),
             subjects = snapshot.subjects.sortedBy { it.id }.map { Subject(it.id, it.name, it.color) },
             types = snapshot.types.sortedBy { it.id }.map { ActivityType(it.id, it.name) },
             deliveries = snapshot.deliveries.sortedBy { it.id }.map { Delivery(it.id, it.title, it.subjectId, it.typeId,
                 LocalDateTime.parse(it.due), Priority.valueOf(it.priority), it.notes, it.completed) },
-            preferences = Preferences(snapshot.account.theme, snapshot.account.reminders, DeliveryOrder.valueOf(snapshot.account.deliveryOrder)))
+            preferences = Preferences(snapshot.account.theme, snapshot.account.reminders, DeliveryOrder.valueOf(snapshot.account.deliveryOrder)),
+            moodleCache = snapshot.account.moodleCache)
     }
 }

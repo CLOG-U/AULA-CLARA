@@ -3,9 +3,9 @@ import os
 import re
 from contextlib import asynccontextmanager
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -13,8 +13,11 @@ from pydantic import BaseModel, EmailStr, Field, SecretStr
 from sqlalchemy import text
 
 from .accounts import Accounts, metadata
+from .institutional import InstitutionalAccounts
 from .moodle import Moodle, MoodleCredentials, MoodleError, TaskPreview
+from .moodle_mobile import Instructions, MoodleMobile, mobile_tool
 from .openai_access import DEFAULT_MODEL, check_model_access
+from .tutor import Tutor, TutorUnavailable
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 
@@ -30,6 +33,20 @@ class Registration(Login):
 
 class AuthSession(BaseModel):
     token: str
+
+
+class InstitutionalCallback(BaseModel):
+    passport: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    result: SecretStr = Field(min_length=1, max_length=512)
+
+
+class TutorMessage(BaseModel):
+    course_id: int = Field(gt=0)
+    mode: Literal["orientar", "borrador"]
+    prompt: str = Field(default="", max_length=600)
+
+
+PositiveId = Annotated[int, Path(gt=0)]
 
 
 class RateLimit:
@@ -49,8 +66,12 @@ class RateLimit:
         self.counts[key] = count + 1
 
 
-def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", openai_model: str = DEFAULT_MODEL) -> FastAPI:
+def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", openai_model: str = DEFAULT_MODEL,
+               mobile_api: MoodleMobile | None = None, tutor_api: Tutor | None = None) -> FastAPI:
     accounts = Accounts(database_url)
+    institutional = InstitutionalAccounts(accounts, moodle.url)
+    mobile = mobile_api or MoodleMobile(moodle.url)
+    tutor = tutor_api or Tutor(openai_api_key, openai_model)
     rate_limit = RateLimit()
     password_slots = asyncio.Semaphore(3)
 
@@ -105,6 +126,17 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
             raise HTTPException(401, "Tu sesión de integración terminó. Vuelve a iniciar sesión.")
         return owner, token
 
+    def institutional_session(request: Request) -> tuple[str, str, int]:
+        owner, session = active_session(request)
+        credential = request.headers.get("X-Moodle-Token", "")
+        user = institutional.moodle_user(session, credential)
+        if user is None:
+            raise HTTPException(401, "Inicia sesión con tu cuenta institucional.")
+        return owner, credential, user
+
+    def moodle_http_error(error: MoodleError) -> HTTPException:
+        return HTTPException(error.status, error.message)
+
     @app.get("/health")
     def health():
         with accounts.engine.connect() as connection:
@@ -135,6 +167,61 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
             return await moodle.preview(body)
         except MoodleError as error:
             raise HTTPException(error.status, error.message) from None
+
+    @app.post("/v2/auth/moodle/start")
+    async def start_institutional(request: Request):
+        rate_limit.check("sso-start", request.client.host if request.client else "unknown", 60)
+        return await run_in_threadpool(institutional.start)
+
+    @app.post("/v2/auth/moodle/finish")
+    async def finish_institutional(body: InstitutionalCallback, request: Request):
+        rate_limit.check("sso-finish", request.client.host if request.client else "unknown", 60)
+        try:
+            credential = await run_in_threadpool(institutional.consume_callback, body.passport,
+                                                 body.result.get_secret_value())
+            identity = await mobile.identity(credential)
+            return await run_in_threadpool(institutional.sign_in, identity, credential)
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
+
+    @app.get("/v2/moodle/snapshot")
+    async def snapshot(session=Depends(institutional_session)):
+        owner, credential, user = session
+        rate_limit.check("mobile-sync", owner, 5)
+        try:
+            data = await mobile_tool(mobile, credential, "list_course_assignments", {"user_id": user})
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
+        quota = await run_in_threadpool(institutional.tutor_status, owner)
+        return {**data, "remaining": quota["remaining"]}
+
+    @app.get("/v2/tutor/{assignment_id}")
+    def tutor_status(assignment_id: PositiveId, session=Depends(institutional_session)):
+        return institutional.tutor_status(session[0], assignment_id)
+
+    @app.post("/v2/tutor/{assignment_id}")
+    async def tutor_answer(assignment_id: PositiveId, body: TutorMessage, session=Depends(institutional_session)):
+        owner, credential, _ = session
+        rate_limit.check("tutor", owner, 4)
+        if not tutor.key or (tutor_api is None and app.state.openai_access in
+                             {"missing_key", "invalid_key", "access_denied", "model_unavailable"}):
+            raise HTTPException(503, "El tutor todavía no está disponible.")
+        try:
+            data = await mobile_tool(mobile, credential, "get_assignment_instructions", {
+                "course_id": body.course_id, "assignment_id": assignment_id,
+            })
+            task = Instructions.model_validate(data)
+            previous = await run_in_threadpool(institutional.reserve_tutor_request, owner, assignment_id)
+            answer = await tutor.answer(task, body.mode, body.prompt.strip(), previous)
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
+        except TutorUnavailable:
+            raise HTTPException(502, "El proveedor de IA no pudo completar el mensaje.") from None
+        if answer:
+            await run_in_threadpool(institutional.save_answer, owner, assignment_id, answer)
+        quota = await run_in_threadpool(institutional.tutor_status, owner, assignment_id)
+        return {**quota, "accepted": bool(answer),
+                "answer": answer or "Puedo ayudarte con la consigna de esta tarea de Moodle."}
 
     return app
 

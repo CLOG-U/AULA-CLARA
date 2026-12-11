@@ -1,12 +1,19 @@
 package ec.edu.aulaclara
 
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Base64
 import android.os.Build
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import ec.edu.aulaclara.data.remote.MOODLE_CALLBACK
+import ec.edu.aulaclara.data.remote.MoodleApi
+import ec.edu.aulaclara.data.remote.MoodleSessionStore
 import ec.edu.aulaclara.di.AulaClaraApplication
+import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -27,9 +34,8 @@ class MvpJourneyTest {
         (ui.activity.application as AulaClaraApplication).agendaRepository.signOut()
     }
 
-    private fun demo() {
-        ui.waitUntil(30_000) { ui.onAllNodesWithTag("login_demo").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("login_demo").performScrollTo().performClick()
+    private fun signedIn() {
+        runBlocking { (ui.activity.application as AulaClaraApplication).agendaRepository.openTestAgenda() }
         waitForText("Hola, Carlos")
         ui.onNodeWithText("Hola, Carlos").assertIsDisplayed()
     }
@@ -51,25 +57,29 @@ class MvpJourneyTest {
     @Test fun moodleAccountCanSeeAllPendingTasks() {
         assertTrue("Configure the local fixture URL before running this test.",
             BuildConfig.AULA_CLARA_API_URL == "http://10.0.2.2:8000")
-        val repository = (ui.activity.application as AulaClaraApplication).agendaRepository
-        val email = "moodle${System.nanoTime()}@example.com"
-        assertTrue(runBlocking { repository.authenticate("Estudiante Moodle", email, "AgendaPrueba2026", true) })
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val auth = runBlocking { MoodleApi(BuildConfig.AULA_CLARA_API_URL).start() }
+        MoodleSessionStore(context).passport = auth.passport
+        val site = "https://moodle.example.com"
+        val challenge = MessageDigest.getInstance("MD5")
+            .digest((site + auth.passport).toByteArray()).joinToString("") { "%02x".format(it) }
+        val callback = Base64.encodeToString(("$challenge:::" + "A".repeat(32)).toByteArray(), Base64.NO_WRAP)
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$MOODLE_CALLBACK://token=$callback"), context,
+            MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         awaitMoodleText("Hola, Estudiante")
-        ui.onNodeWithTag("nav_settings").performClick()
-        ui.onNodeWithText("Moodle").performScrollTo().performClick()
-        awaitMoodleText("Consulta tus tareas pendientes.")
-        ui.onNodeWithText("Crear cuenta de integración").performScrollTo().performClick()
-        ui.onNodeWithText("Registrar cuenta").performScrollTo().assertIsNotEnabled()
-        ui.onNodeWithText("Contraseña de integración").performTextInput("IntegracionPrueba2026")
-        ui.onNodeWithText("Registrar cuenta").performScrollTo().performClick()
-        awaitMoodleText("Usuario de Moodle")
-        ui.onNodeWithText("Usuario de Moodle").performTextReplacement("estudiante")
-        ui.onNodeWithText("Contraseña de Moodle").performTextInput("moodle-prueba")
-        ui.onNodeWithText("Consultar tareas").performScrollTo().performClick()
+        ui.onNodeWithTag("home_moodle").performScrollTo().performClick()
+        awaitMoodleText("Elegir materias y tareas")
+        ui.onNodeWithText("Elegir materias y tareas").performScrollTo().performClick()
+        ui.onNodeWithTag("moodle_course_7").performScrollTo().performClick()
+        ui.onNodeWithText("Confirmar importación").performScrollTo().performClick()
         awaitMoodleText("Actividad de prueba 4")
         (1..4).forEach { ui.onNodeWithText("Actividad de prueba $it").assertExists() }
-        ui.onNodeWithText("Cerrar sesión de integración").performScrollTo().performClick()
-        awaitMoodleText("Inicia sesión en la integración")
+        ui.onNodeWithTag("moodle_task_1").performScrollTo()
+        ui.onAllNodesWithText("Abrir tutor IA").onFirst().performScrollTo().performClick()
+        awaitMoodleText("Mensajes disponibles en esta tarea: 3")
+        ui.onNodeWithText("Generar borrador").performScrollTo().performClick()
+        awaitMoodleText("Borrador de prueba sobre el ciclo del agua.")
+        ui.onNodeWithText("Cupos restantes en tu cuenta: 2 de 3").assertExists()
     }
 
     private fun awaitMoodleText(expected: String) {
@@ -81,7 +91,7 @@ class MvpJourneyTest {
     }
 
     @Test fun createEditCompleteAndDeleteDelivery() {
-        demo()
+        signedIn()
         capture("01-inicio")
         clickTag("new_delivery")
         ui.onNodeWithTag("delivery_title").performTextInput("Prototipo de navegación")
@@ -117,13 +127,9 @@ class MvpJourneyTest {
     }
 
     @Test fun emptyAccountCanCreateFirstSubjectAndDelivery() {
-        ui.waitUntil(30_000) { ui.onAllNodesWithText("Crear cuenta").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithText("Crear cuenta").performScrollTo().performClick()
-        ui.onNodeWithTag("register_name").performTextInput("Ana Pérez")
-        ui.onNodeWithTag("auth_email").performTextInput("ana${System.nanoTime()}@ejemplo.com")
-        ui.onNodeWithTag("auth_password").performTextInput("Ejemplo2026")
-        ui.onNodeWithText("Confirmar contraseña").performScrollTo().performTextInput("Ejemplo2026")
-        clickTag("auth_submit")
+        runBlocking {
+            (ui.activity.application as AulaClaraApplication).agendaRepository.openTestAgenda("Ana Pérez", withDeliveries = false)
+        }
         waitForText("Crear primera entrega")
         ui.onNodeWithText("Crear primera entrega").performScrollTo().performClick()
         ui.onNodeWithTag("delivery_title").performTextInput("Primera actividad")
@@ -138,7 +144,7 @@ class MvpJourneyTest {
     }
 
     @Test fun linkedSubjectIsProtectedAndUnusedSubjectCanBeDeleted() {
-        demo()
+        signedIn()
         ui.onNodeWithTag("nav_catalog").performClick()
         ui.onNodeWithText("Diseño de apps").performClick()
         ui.onNodeWithTag("delete_catalog").performScrollTo().assertIsNotEnabled()
@@ -155,7 +161,7 @@ class MvpJourneyTest {
     }
 
     @Test fun filtersSearchAndDiscardAreReachable() {
-        demo()
+        signedIn()
         ui.onNodeWithText("Ver todas").performScrollTo().performClick()
         ui.onNodeWithTag("delivery_search").performTextInput("unidad")
         ui.onNodeWithText("Lectura unidad 3").assertExists()
@@ -174,7 +180,7 @@ class MvpJourneyTest {
     }
 
     @Test fun settingsThemeReminderAndLogoutWork() {
-        demo()
+        signedIn()
         ui.onNodeWithTag("nav_settings").performClick()
         ui.onNodeWithText("Oscuro").performClick()
         ui.onNodeWithText("Claro").performClick()
@@ -182,12 +188,12 @@ class MvpJourneyTest {
         ui.onNodeWithText("Avisos de entregas").assertIsDisplayed()
         clickTag("sign_out")
         ui.onAllNodesWithText("Cerrar sesión").onLast().performClick()
-        waitForTag("login_demo")
-        ui.onNodeWithTag("login_demo").assertExists()
+        waitForTag("microsoft_login")
+        ui.onNodeWithTag("microsoft_login").assertExists()
     }
 
     @Test fun activityRecreationKeepsSessionAndAgenda() {
-        demo()
+        signedIn()
         ui.activityRule.scenario.recreate()
         ui.waitUntil(30_000) { ui.onAllNodesWithText("Hola, Carlos").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Maquetado móvil").assertExists()

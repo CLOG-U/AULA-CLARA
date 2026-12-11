@@ -9,12 +9,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import ec.edu.aulaclara.data.AgendaRepository
+import ec.edu.aulaclara.data.remote.MoodleCatalog
 import ec.edu.aulaclara.di.AulaClaraApplication
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -22,9 +24,15 @@ import kotlinx.coroutines.launch
 private data class Destination(val route: String, val label: String, val icon: ImageVector)
 
 @Composable
-fun AulaClaraApp() {
+internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> Unit) {
     val model = agendaViewModel(::AppViewModel)
     val state by model.uiState.collectAsStateWithLifecycle()
+    val moodleState by moodle.state.collectAsStateWithLifecycle()
+    val signedAccount by moodle.agenda.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(signedAccount.session?.institutionalId) {
+        moodle.syncIfStale()
+        onPauseOrDispose { }
+    }
     AulaClaraTheme(state.theme) {
         val nav = rememberNavController()
         val entry by nav.currentBackStackEntryAsState()
@@ -46,7 +54,7 @@ fun AulaClaraApp() {
         LaunchedEffect(route, state.signedIn, state.loaded) {
             if (!state.loaded) return@LaunchedEffect
             val current = route ?: return@LaunchedEffect
-            val auth = current == "login" || current == "register"
+            val auth = current == "login"
             if (current == "splash") {
                 delay(450)
                 replaceStack(if (state.signedIn) "home" else "login")
@@ -72,15 +80,18 @@ fun AulaClaraApp() {
             Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             NavHost(nav, startDestination = "splash", modifier = Modifier.weight(1f).fillMaxWidth()) {
                 composable("splash") { SplashScreen() }
-                composable("login") { AuthRoute(false) { nav.navigate("register") } }
-                composable("register") { AuthRoute(true, back) }
+                composable("login") { AuthScreen(moodleState, onInstitutionalLogin) }
                 composable("home") {
                     val vm = agendaViewModel(::HomeViewModel)
                     val screenState by vm.uiState.collectAsStateWithLifecycle()
+                    val agenda by moodle.agenda.collectAsStateWithLifecycle()
+                    val remote = remember(agenda.moodleCache) { MoodleCatalog.load(agenda.moodleCache) }
                     HomeScreen(
                         screenState, newDelivery,
                         onAll = { nav.navigate("deliveries") },
                         onDetail = { nav.navigate("delivery/$it") },
+                        onMoodle = { nav.navigate("moodle") },
+                        moodle = remote,
                     )
                 }
                 composable("deliveries") {
@@ -140,16 +151,14 @@ fun AulaClaraApp() {
                     val vm = agendaViewModel(::SettingsViewModel)
                     val screenState by vm.uiState.collectAsStateWithLifecycle()
                     val action by vm.action.collectAsStateWithLifecycle()
-                    SettingsScreen(screenState, vm::setTheme, vm::setReminders, vm::setOrder, vm::signOut,
+                    SettingsScreen(screenState, vm::setTheme, vm::setReminders, vm::setOrder, moodle::signOut,
                         onMoodle = { nav.navigate("moodle") })
                     HandleAction(action, vm::acknowledge) { result ->
                         if (result is ScreenAction.Message) notify(result.text)
                     }
                 }
                 composable("moodle") {
-                    val vm = agendaViewModel(::SettingsViewModel)
-                    val account by vm.uiState.collectAsStateWithLifecycle()
-                    account.session?.let { MoodleRoute(it.email, nav.getBackStackEntry("home"), back) }
+                    MoodleRoute(moodle, onInstitutionalLogin, back)
                 }
             }
             // Reserve measured space: messages must not intercept the bottom actions
@@ -164,13 +173,6 @@ fun AulaClaraApp() {
 private inline fun <reified T : ViewModel> agendaViewModel(crossinline create: (AgendaRepository) -> T): T {
     val app = LocalContext.current.applicationContext as AulaClaraApplication
     return viewModel(factory = app.factory<T> { create(it) })
-}
-
-@Composable
-private fun AuthRoute(register: Boolean, onSwitch: () -> Unit) {
-    val vm: AuthViewModel = agendaViewModel { AuthViewModel(it, register) }
-    val state by vm.uiState.collectAsStateWithLifecycle()
-    AuthScreen(register, state, onSwitch, vm::setName, vm::setEmail, vm::setPassword, vm::setConfirmation, vm::submit, vm::exploreDemo)
 }
 
 @Composable

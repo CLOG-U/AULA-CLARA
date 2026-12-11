@@ -11,12 +11,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import ec.edu.aulaclara.data.remote.MoodleCatalog
+import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.time.DayOfWeek
 
 @Composable
-internal fun HomeScreen(state: HomeUiState, onNew: () -> Unit, onAll: () -> Unit, onDetail: (Long) -> Unit) {
+internal fun HomeScreen(state: HomeUiState, onNew: () -> Unit, onAll: () -> Unit, onDetail: (Long) -> Unit,
+                        onMoodle: () -> Unit, moodle: MoodleCatalog?) {
     val today = state.today
     PageColumn {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -27,6 +30,13 @@ internal fun HomeScreen(state: HomeUiState, onNew: () -> Unit, onAll: () -> Unit
             }
             Spacer(Modifier.width(12.dp)); BrandMark(48)
         }
+        moodle?.takeIf { it.importedTasks.isNotEmpty() }?.let { catalog ->
+            val now = OffsetDateTime.now()
+            val pending = catalog.tasks.filter { it.id in catalog.importedTasks && it.status in setOf("pending", "draft", "untracked") }
+            val upcoming = pending.count { it.due?.let { due -> !due.isBefore(now) && due.isBefore(now.plusDays(7)) } == true }
+            InfoBox("Moodle · ${pending.size} pendientes · $upcoming próximas a vencer")
+        }
+        SecondaryButton("Ver tareas de Moodle", onMoodle, Modifier.testTag("home_moodle"))
         if (state.empty) {
             EmptyContent("Todo por organizar", "Añade una entrega con su materia y fecha.\nAquí verás qué hacer a continuación.", "Crear primera entrega", onNew)
         } else {

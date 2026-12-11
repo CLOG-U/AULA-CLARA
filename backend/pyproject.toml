@@ -6,6 +6,7 @@ dependencies = [
     "argon2-cffi>=25.1,<26",
     "email-validator>=2.3,<3",
     "fastapi>=0.135,<1",
+    "httpx>=0.28,<1",
     "moodle-homework-assignment==0.5.1",
     "psycopg[binary]>=3.2,<4",
     "sqlalchemy>=2.0,<3",
@@ -16,7 +17,7 @@ dependencies = [
 moodle-homework-assignment = { git = "https://github.com/ElkinDelgado25/Moodle_Homework_assignment.git", rev = "ce03046dba5bc1870eaa42b2d923f2c1829422cf" }
 
 [dependency-groups]
-dev = ["httpx>=0.28,<1", "pytest>=9,<10"]
+dev = ["pytest>=9,<10"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

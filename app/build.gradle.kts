@@ -25,7 +25,7 @@ if (apiUrl != emulatorApiUrl) {
 
 android {
     namespace = "ec.edu.aulaclara"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "ec.edu.aulaclara"
         minSdk = 26
@@ -50,6 +50,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    sourceSets {
+        getByName("test").java.srcDir("src/testing/java")
+        getByName("androidTest").java.srcDir("src/testing/java")
+    }
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all { test ->
@@ -68,6 +72,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.browser:browser:1.9.0")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.room:room-runtime:2.7.1")
     implementation("androidx.room:room-ktx:2.7.1")

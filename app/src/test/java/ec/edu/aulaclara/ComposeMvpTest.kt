@@ -26,9 +26,8 @@ class ComposeMvpTest {
         (ui.activity.application as AulaClaraApplication).shutdown()
     }
 
-    private fun demo() {
-        ui.waitUntil(30_000) { ui.onAllNodesWithTag("login_demo").fetchSemanticsNodes().isNotEmpty() }
-        click("login_demo")
+    private fun signedIn() {
+        runBlocking { (ui.activity.application as AulaClaraApplication).agendaRepository.openTestAgenda() }
         waitForText("Hola, Carlos")
         ui.onNodeWithText("Hola, Carlos").assertIsDisplayed()
     }
@@ -52,8 +51,14 @@ class ComposeMvpTest {
         bitmap.recycle()
     }
 
+    @Test fun signInOffersInstitutionalMicrosoftAccess() {
+        waitForTag("microsoft_login")
+        ui.onNodeWithText("Continuar con Microsoft").assertIsDisplayed()
+        ui.onNodeWithText("Explorar demostración").assertDoesNotExist()
+    }
+
     @Test fun createEditCompleteDeleteAndCapture() {
-        demo()
+        signedIn()
         capture("01-inicio")
         click("new_delivery")
         ui.onNodeWithTag("delivery_title").performTextInput("Prototipo de navegación")
@@ -82,7 +87,7 @@ class ComposeMvpTest {
     }
 
     @Test fun catalogsFilterAndThemeNavigation() {
-        demo()
+        signedIn()
         ui.onNodeWithTag("nav_catalog").performClick()
         ui.onNodeWithText("Diseño de apps").performClick()
         ui.onNodeWithTag("delete_catalog").performScrollTo().assertIsNotEnabled()
@@ -121,7 +126,7 @@ class ComposeMvpTest {
     }
 
     @Test fun formValidationAndDiscardKeepDraft() {
-        demo()
+        signedIn()
         click("new_delivery")
         click("save_delivery")
         ui.onNodeWithText("Escribe un título para continuar.").assertExists()
@@ -137,16 +142,9 @@ class ComposeMvpTest {
     }
 
     @Test fun newSessionCreatesFirstSubjectWithoutLosingDeliveryDraft() {
-        ui.waitUntil(30_000) { ui.onAllNodesWithTag("auth_submit").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithText("Crear cuenta").performScrollTo().performClick()
-        waitForTag("register_name")
-        ui.onNodeWithTag("register_name").performTextInput("Ana")
-        click("auth_submit")
-        ui.onNodeWithText("Escribe un correo válido, por ejemplo nombre@correo.com.").assertExists()
-        ui.onNodeWithTag("auth_email").performTextInput("ana@ejemplo.com")
-        ui.onNodeWithTag("auth_password").performTextInput("Ejemplo2026")
-        ui.onNodeWithTag("auth_confirmation").performScrollTo().performTextInput("Ejemplo2026")
-        click("auth_submit")
+        runBlocking {
+            (ui.activity.application as AulaClaraApplication).agendaRepository.openTestAgenda("Ana Pérez", withDeliveries = false)
+        }
         waitForText("Crear primera entrega")
         ui.onNodeWithText("Crear primera entrega").performScrollTo().performClick()
         ui.onNodeWithTag("delivery_title").performTextInput("Primera actividad")
@@ -162,7 +160,7 @@ class ComposeMvpTest {
 
     @Test @Config(sdk = [34], qualifiers = "w320dp-h568dp-xhdpi")
     fun compactScreenKeepsPrimaryActionsReachable() {
-        demo()
+        signedIn()
         capture("adaptable-320dp")
         click("new_delivery")
         ui.onNodeWithTag("delivery_title").performTextInput("Pantalla pequeña")
@@ -173,7 +171,7 @@ class ComposeMvpTest {
 
     @Test @Config(sdk = [34], qualifiers = "w800dp-h1280dp-xhdpi")
     fun tabletScreenAndActivityRecreationKeepAgenda() {
-        demo()
+        signedIn()
         capture("adaptable-800dp")
         ui.activityRule.scenario.recreate()
         ui.waitUntil(30_000) { ui.onAllNodesWithText("Hola, Carlos").fetchSemanticsNodes().isNotEmpty() }

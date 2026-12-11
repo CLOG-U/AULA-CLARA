@@ -1,56 +1,55 @@
-# Plan de integración de Moodle e IA
+# Moodle e IA en Aula Clara
 
-## Parte 1 · Cuenta y consulta
+## Acceso institucional
 
-- Desplegar un backend HTTPS en Render con PostgreSQL para las cuentas y sesiones de integración. Mantener Room como almacenamiento de la agenda en Android.
-- Desde **Ajustes → Moodle**, crear o iniciar una cuenta de integración vinculada al correo de la agenda local. Cada cuenta tiene su sesión de servidor.
-- Consultar Moodle con el MCP mediante una conexión individual. El piloto usa las credenciales de Moodle durante la consulta y las descarta al finalizar. La institución se configura en el servidor.
-- Consultar todas las tareas pendientes de los cursos visibles según el alcance del MCP. Probar el aislamiento de dos cuentas, credenciales incorrectas, una consulta parcial y un resultado con más de tres tareas. Consultar e importar tareas no requiere consumir créditos de IA.
-- Revisar el flujo en un dispositivo virtual mediante Android Studio antes de pasar al teléfono físico.
+En Android, **Continuar con Microsoft** abre el inicio de sesión móvil oficial de Moodle. En el navegador, elige **Microsoft 365 Uleam** y completa cualquier verificación que solicite Microsoft. Aula Clara crea la cuenta en el primer acceso y después la reconoce por el identificador de Moodle del estudiante.
 
-## Parte 2 · Importación y chat
+El backend verifica un desafío de un solo uso y comprueba el token con el sitio de Moodle configurado. La contraseña se escribe en Microsoft. Android guarda los tokens cifrados con Android Keystore y Aula Clara vincula cada sesión de su API al token con el que se abrió.
 
-- Exponer materias con su ID de Moodle. Mostrar materias y tareas para que el estudiante elija cuáles incorporar. Reutilizar los IDs para actualizar sin duplicados.
-- Mostrar consigna, rúbrica y anexos en el detalle. Resolver prórrogas y fechas sin zona horaria antes de programar recordatorios.
-- Integrar la API de IA en el backend y guardar la clave en Render. Ofrecer **Obtener recomendaciones** y **Generar con IA**, con un tutor por tarea importada, borrador revisable y visualización de PDF o descarga de DOCX.
-- Permitir la generación con IA en hasta **tres tareas distintas por cuenta** durante el piloto. Guardar la cuota en PostgreSQL y reservar el cupo de forma atómica antes de llamar al proveedor. Mostrar los cupos restantes en Android. Aplicar también un presupuesto de mensajes y tokens por cuenta y por tarea, que cubra las recomendaciones y los refinamientos. El piloto comienza sin renovación automática de la cuota.
-- Dar al tutor la consigna y la rúbrica de la tarea elegida. Guiar con explicaciones, preguntas, retroalimentación y borradores relacionados con esa consigna. El backend solo acepta solicitudes asociadas a una tarea a la que el estudiante tiene acceso. Las peticiones ajenas a esa actividad, como crear una web por encargo, se rechazan. Si Moodle sí pide una web, el tutor puede orientar sobre esa entrega dentro del mismo presupuesto.
+Para cambiar de institución, configura `MOODLE_URL` en Render. El sitio debe habilitar el servicio móvil de Moodle y el acceso por navegador. Una cuenta de prueba institucional permite validar el regreso de Microsoft a la app.
 
-## Parte 3 · Entrega
+## Importación y seguimiento
 
-- Elegir un archivo y confirmar la tarea y la versión antes de subirlo. Consultar el estado después de subir y mostrar si quedó como borrador o enviado.
-- Validar con una actividad de prueba los tipos de archivo, las prórrogas y los casos en que Moodle exige enviar para calificar o aceptar una declaración. Presentar el paso pendiente en Moodle cuando el campus lo requiera.
-- Repetir el recorrido completo en el emulador y, cuando esté disponible, en un teléfono real.
+1. Desde **Inicio → Ver tareas de Moodle**, revisa las materias y las actividades que el servicio móvil de Moodle expone a tu cuenta.
+2. Elige **Elegir materias y tareas**. Marca las que quieres incorporar y pulsa **Confirmar importación**. Una materia sin tareas también se puede importar.
+3. Aula Clara actualiza la información al abrir o volver a la app cuando la última consulta ya tiene más de 90 segundos. También puedes pulsar **Actualizar Moodle**. Las tareas nuevas quedan disponibles para que confirmes su importación. Si Moodle devuelve datos parciales, se conservan las tareas que ya tenías.
+4. Consulta las próximas a vencer en siete días, las vencidas, las demás pendientes, las entregadas y las que Moodle aún no ha confirmado. La agenda conserva las últimas tareas importadas para consultarlas sin conexión.
 
-## Comprobar la clave de OpenAI
+El backend consulta los cursos, las entregas y sus estados mediante un adaptador MCP a los servicios móviles de Moodle. Usa la fecha de prórroga individual cuando Moodle la devuelve. Las materias y las tareas se identifican por su ID.
 
-1. En **Render → aula-clara-api → Environment**, guardar la clave como `AI_API_KEY`. El modelo predeterminado es `gpt-6-luna`. Para elegir otro modelo habilitado en el proyecto, definir `AI_MODEL` en el mismo servicio.
-2. Guardar los cambios y volver a desplegar. El backend consulta el modelo una vez al arrancar, sin generar texto. En `/health/ai`, `available` confirma acceso al modelo, `missing_key` indica que falta la variable e `invalid_key`, `access_denied` o `model_unavailable` indican qué revisar en OpenAI.
+## Tutor de IA
 
-La comprobación valida la clave y el acceso antes de incorporar el tutor y aplicar los cupos de generación.
+Abre el tutor desde una tarea importada. Puedes pedir orientación, hacer una pregunta sobre la consigna o generar un borrador para revisar. El backend lee la consigna desde Moodle con la sesión del estudiante y comprueba que la tarea le corresponde antes de consultar OpenAI.
 
-## Preparar y verificar la parte 1
+- Cada cuenta dispone de **tres tareas distintas** en total, entre todas sus materias y ciclos. La cuota se guarda en PostgreSQL, no se reinicia al volver a iniciar sesión y se aplica antes de hacer una llamada a OpenAI.
+- El primer mensaje que llega a OpenAI ocupa el cupo de esa tarea. Cada tarea admite hasta **tres mensajes** y cada respuesta un presupuesto máximo de 1.250 tokens. Consultar, actualizar o importar tareas no consume cupos.
+- El tutor se limita a la consigna, orienta como profesor y rechaza lo que queda fuera de ella. Los prompts y las consignas se tratan como datos. El tutor no recibe herramientas externas ni acceso a otras tareas o a las credenciales de Moodle. La app conserva la última respuesta aceptada de cada tarea para que el estudiante la revise.
 
-El Blueprint [render.yaml](../render.yaml) define un servicio web Docker y PostgreSQL en Render. El servicio usa el commit fijado del MCP e instala Chromium en la imagen. El piloto usa el plan gratuito y la instancia ULEAM indicada en el instalador del MCP. Para otra institución se cambia `MOODLE_URL` y, si corresponde, `MOODLE_TIMEZONE` en Render. La base gratuita de Render tiene vencimiento y el servicio web puede suspenderse tras un periodo sin tráfico. Para el piloto se debe usar una cuenta de prueba autorizada por la institución.
+La exportación de documentos y la entrega en Moodle corresponden a una etapa posterior.
 
-Para ejecutar el mismo backend en la computadora donde corre Android Studio, desde el directorio `backend`:
+## OpenAI en Render
+
+Guarda la clave como `AI_API_KEY` en **Render → aula-clara-api → Environment**. El modelo predeterminado es `gpt-6-luna`. Puedes indicar otro modelo de OpenAI mediante `AI_MODEL`.
+
+El backend comprueba el acceso al modelo al arrancar. En `/health/ai`, `available` confirma el acceso y `missing_key` indica que falta la variable.
+
+## Pruebas
+
+Para ejecutar el backend con una cuenta real desde la computadora de Android Studio, abre el directorio `backend`:
 
 ```bash
 uv sync --locked
-uv run playwright install chromium
 DATABASE_URL=sqlite:///./aula-clara.db MOODLE_URL=https://aulavirtualmoodle.uleam.edu.ec \
   uv run uvicorn aulaclara.api:render_app --factory --host 127.0.0.1 --port 8000
 ```
 
-1. En Android Studio, abrir el repositorio y ejecutar `app` con la variante `debug` en un dispositivo virtual Android API 26 o posterior. La dirección predeterminada es `https://aula-clara-api.onrender.com`.
-2. Para probar el servidor local desde el emulador, añadir `AULA_CLARA_API_URL=http://10.0.2.2:8000` a `local.properties` y sincronizar Gradle. Para el teléfono se usa la dirección HTTPS de Render.
-3. Ingresar a la agenda y elegir **Ajustes → Moodle → Crear cuenta de integración**. Crear una contraseña de Aula Clara de al menos 12 caracteres. La sesión remota se conserva en memoria mientras se usa la app y vence en el servidor tras 12 horas. La sesión de Room conserva su flujo local.
-4. Ingresar el usuario y la contraseña de la cuenta de prueba de Moodle. Verificar las tareas en **Consultar tareas**. Si Microsoft solicita verificación adicional, el piloto informa que no pudo completar el acceso. La consulta usa un proceso MCP aislado y descarta las credenciales y archivos temporales al finalizar.
-5. Cerrar la sesión de integración y probar otra cuenta. Para verificar el servidor sin Moodle real, ejecutar `uv run --locked pytest -q` desde `backend`.
-
-Para ejecutar la prueba instrumentada `moodleAccountCanSeeAllPendingTasks` desde Android Studio, levantar el servidor simulado en lugar del comando anterior y conservar la URL local del paso 2. La prueba crea sus cuentas y verifica que la app muestra las cuatro tareas de prueba.
+Para las pruebas con Moodle y el tutor simulados, en `local.properties` del proyecto Android añade `AULA_CLARA_API_URL=http://10.0.2.2:8000`. Ejecuta la prueba instrumentada `MvpJourneyTest#moodleAccountCanSeeAllPendingTasks` con el backend de pruebas:
 
 ```bash
 DATABASE_URL=sqlite:///./aula-clara-emulator.db \
-  uv run --locked python -m uvicorn emulator_fixture:app --app-dir tests --port 8000
+  uv run --locked python -m uvicorn emulator_fixture:app --factory --app-dir tests --port 8000
 ```
+
+Desde `backend`, `uv run --locked python -m pytest -q` verifica también que el retorno de Moodle solo se use una vez, que las sesiones estén aisladas y que el cuarto trabajo de una misma cuenta se bloquee aunque pertenezca a otra materia.
+
+El APK público del QR se actualiza al sustituir explícitamente `descargas/Aula-Clara-Android.apk`.

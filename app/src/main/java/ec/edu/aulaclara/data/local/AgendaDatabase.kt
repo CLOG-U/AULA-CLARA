@@ -2,13 +2,17 @@ package ec.edu.aulaclara.data.local
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-@Entity(tableName = "accounts", indices = [Index(value = ["email"], unique = true)])
+@Entity(tableName = "accounts", indices = [Index(value = ["email"], unique = true),
+    Index(value = ["institutionalId"], unique = true)])
 internal data class AccountEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String, val email: String, val salt: String, val passwordHash: String,
     val theme: String = "Sistema", val reminders: Boolean = false, val deliveryOrder: String = "DATE",
+    val institutionalId: String? = null, val institutionalLogin: String? = null, val moodleCache: String? = null,
 )
 
 @Entity(tableName = "session")
@@ -53,6 +57,7 @@ internal interface AgendaDao {
     @Query("SELECT * FROM accounts WHERE id = (SELECT accountId FROM session WHERE id = 1)")
     fun active(): AccountSnapshot?
     @Query("SELECT * FROM accounts WHERE email = :email") fun account(email: String): AccountEntity?
+    @Query("SELECT * FROM accounts WHERE institutionalId = :id") fun institutionalAccount(id: String): AccountEntity?
     @Insert fun insertAccount(value: AccountEntity): Long
     @Update fun updateAccount(value: AccountEntity)
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun session(value: SessionEntity)
@@ -68,11 +73,21 @@ internal interface AgendaDao {
 }
 
 @Database(entities = [AccountEntity::class, SessionEntity::class, SubjectEntity::class,
-    TypeEntity::class, DeliveryEntity::class], version = 1, exportSchema = true)
+    TypeEntity::class, DeliveryEntity::class], version = 2, exportSchema = true)
 internal abstract class AgendaDatabase : RoomDatabase() {
     abstract fun agendaDao(): AgendaDao
     companion object {
+        private val institutionalMigration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE accounts ADD COLUMN institutionalId TEXT")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN institutionalLogin TEXT")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN moodleCache TEXT")
+                db.execSQL("CREATE UNIQUE INDEX index_accounts_institutionalId ON accounts(institutionalId)")
+                db.execSQL("UPDATE session SET accountId = NULL WHERE accountId IN (SELECT id FROM accounts WHERE email = 'demo@aula-clara.local')")
+            }
+        }
         fun open(context: Context, name: String = "aula-clara.db"): AgendaDatabase =
-            Room.databaseBuilder(context.applicationContext, AgendaDatabase::class.java, name).build()
+            Room.databaseBuilder(context.applicationContext, AgendaDatabase::class.java, name)
+                .addMigrations(institutionalMigration).build()
     }
 }
