@@ -12,9 +12,12 @@ import ec.edu.aulaclara.data.remote.MoodleApi
 import ec.edu.aulaclara.data.remote.MoodleArchiveEntry
 import ec.edu.aulaclara.data.remote.MoodleAttachment
 import ec.edu.aulaclara.data.remote.MoodleCatalog
+import ec.edu.aulaclara.data.remote.MoodleDeclaration
 import ec.edu.aulaclara.data.remote.MoodleLogin
+import ec.edu.aulaclara.data.remote.MoodleReference
 import ec.edu.aulaclara.data.remote.MoodleSessionStore
 import ec.edu.aulaclara.data.remote.MoodleTask
+import ec.edu.aulaclara.data.remote.TutorDocument
 import ec.edu.aulaclara.data.remote.TutorStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal data class ArchivePreview(val file: MoodleAttachment, val entries: List<MoodleArchiveEntry>)
+internal data class DeliveryReview(val document: TutorDocument, val declaration: MoodleDeclaration?)
 
 internal data class TutorUi(
     val task: MoodleTask,
@@ -33,6 +37,9 @@ internal data class TutorUi(
     val attachments: List<MoodleAttachment> = emptyList(),
     val moodleUrl: String? = null,
     val preview: ArchivePreview? = null,
+    val references: List<MoodleReference> = emptyList(),
+    val document: TutorDocument? = null,
+    val deliveryReview: DeliveryReview? = null,
 )
 
 internal data class MoodleUiState(
@@ -143,7 +150,8 @@ internal class MoodleViewModel(
             if (agenda.value.session?.institutionalId != login.profile.id) return@perform
             mutableState.update { current ->
                 if (current.tutor?.task?.id == task.id) {
-                    current.copy(tutor = TutorUi(task, details.quota, details.quota.lastAnswer, details.attachments, details.moodleUrl))
+                    current.copy(tutor = TutorUi(task, details.quota, details.quota.lastAnswer, details.attachments,
+                        details.moodleUrl, references = details.references, document = details.quota.document))
                 } else current
             }
         }
@@ -152,6 +160,43 @@ internal class MoodleViewModel(
     fun closeTutor() = mutableState.update { it.copy(tutor = null, error = null, notice = null) }
 
     fun closePreview() = mutableState.update { it.copy(tutor = it.tutor?.copy(preview = null)) }
+
+    fun addReferences(uris: List<Uri>, resolver: ContentResolver) {
+        val task = state.value.tutor?.task ?: return
+        if (uris.isEmpty()) return
+        perform { login ->
+            var added = 0
+            var failed = 0
+            var firstError: String? = null
+            for (uri in uris.distinct()) {
+                if (!viewing(login, task)) break
+                val file = try {
+                    api.uploadReference(login, task, uri, resolver)
+                } catch (error: Exception) {
+                    if (error is CancellationException || (error is ApiError && error.status in listOf(401, 403))) throw error
+                    failed++
+                    if (firstError == null) firstError = (error as? ApiError)?.message ?: "No se pudo leer o cargar el documento."
+                    continue
+                }
+                added++
+                updateTutor(login, task) { tutor ->
+                    tutor.copy(references = tutor.references.filterNot { it.id == file.id } + file)
+                }
+            }
+            if (viewing(login, task)) mutableState.update {
+                it.copy(notice = when (added) { 0 -> null; 1 -> "Se guardó un documento de referencia."; else -> "Se guardaron $added documentos de referencia." },
+                    error = if (failed > 1) "No se pudieron cargar $failed documentos. $firstError" else firstError)
+            }
+        }
+    }
+
+    fun removeReference(reference: MoodleReference) {
+        val task = state.value.tutor?.task ?: return
+        perform { login ->
+            api.removeReference(login, task, reference)
+            updateTutor(login, task) { tutor -> tutor.copy(references = tutor.references.filterNot { it.id == reference.id }) }
+        }
+    }
 
     fun openArchive(file: MoodleAttachment) {
         val task = state.value.tutor?.task ?: return
@@ -170,12 +215,47 @@ internal class MoodleViewModel(
         val task = state.value.tutor?.task ?: return
         perform { login ->
             val data = api.download(login, task, file, entry?.id)
-            if (agenda.value.session?.institutionalId != login.profile.id || state.value.tutor?.task?.id != task.id) return@perform
-            withContext(Dispatchers.IO) {
-                val output = resolver.openOutputStream(destination) ?: throw ApiError(422, "No se pudo abrir el destino del archivo.")
-                output.use { it.write(data) }
-            }
+            if (!viewing(login, task)) return@perform
+            writeFile(resolver, destination, data)
             mutableState.update { it.copy(notice = "Se guardó ${entry?.fileName ?: file.name}.") }
+        }
+    }
+
+    fun savePdf(document: TutorDocument, destination: Uri, resolver: ContentResolver) {
+        val task = state.value.tutor?.task ?: return
+        perform { login ->
+            val data = api.documentPdf(login, task, document)
+            if (!viewing(login, task)) return@perform
+            writeFile(resolver, destination, data)
+            if (viewing(login, task)) mutableState.update { it.copy(notice = "Se guardó el PDF.") }
+        }
+    }
+
+    fun reviewDelivery(document: TutorDocument) {
+        val task = state.value.tutor?.task ?: return
+        perform { login ->
+            val declaration = api.deliveryDeclaration(login, task, document)
+            updateTutor(login, task) { tutor -> tutor.copy(deliveryReview = DeliveryReview(document, declaration)) }
+        }
+    }
+
+    fun closeDeliveryReview() = mutableState.update { it.copy(tutor = it.tutor?.copy(deliveryReview = null)) }
+
+    fun confirmDelivery() {
+        val tutor = state.value.tutor ?: return
+        val review = tutor.deliveryReview ?: return
+        closeDeliveryReview()
+        perform { login ->
+            updateTutor(login, tutor.task) { it.copy(document = review.document.copy(status = "sending", notice = "")) }
+            val result = try {
+                api.submitDocument(login, tutor.task, review.document, review.declaration)
+            } catch (error: Exception) {
+                updateTutor(login, tutor.task) {
+                    it.copy(document = review.document.copy(status = "pending", notice = "El PDF sigue guardado en Aula Clara."))
+                }
+                throw error
+            }
+            updateTutor(login, tutor.task) { current -> current.copy(document = result) }
         }
     }
 
@@ -188,10 +268,24 @@ internal class MoodleViewModel(
             if (catalog != null) repository.saveMoodleCache(login.profile.id, catalog.withRemaining(status.remaining))
             mutableState.update { current ->
                 val tutor = current.tutor
-                if (tutor?.task?.id == task.id) current.copy(tutor = tutor.copy(quota = status, answer = status.answer))
+                if (tutor?.task?.id == task.id) current.copy(tutor = tutor.copy(quota = status, answer = status.answer,
+                    document = status.document ?: tutor.document))
                 else current
             }
         }
+    }
+
+    private fun viewing(login: MoodleLogin, task: MoodleTask): Boolean =
+        agenda.value.session?.institutionalId == login.profile.id && state.value.tutor?.task?.id == task.id
+
+    private fun updateTutor(login: MoodleLogin, task: MoodleTask, update: (TutorUi) -> TutorUi) {
+        if (!viewing(login, task)) return
+        mutableState.update { state -> state.copy(tutor = state.tutor?.let(update)) }
+    }
+
+    private suspend fun writeFile(resolver: ContentResolver, destination: Uri, data: ByteArray) = withContext(Dispatchers.IO) {
+        val output = resolver.openOutputStream(destination) ?: throw ApiError(422, "No se pudo abrir el destino del archivo.")
+        output.use { it.write(data) }
     }
 
     private fun perform(action: suspend (MoodleLogin) -> Unit) {

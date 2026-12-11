@@ -242,6 +242,22 @@ class MoodleMobile:
             raise MoodleError(404, "El archivo no está disponible para esta tarea.")
         return attachment, await self.download(token, attachment)
 
+    async def upload_draft(self, token: str, filename: str, content: bytes) -> int:
+        try:
+            async with self.limit, httpx.AsyncClient(timeout=18, follow_redirects=False) as client:
+                response = await client.post(f"{self.url}/webservice/upload.php", data={"token": token},
+                                             files={"file": (filename, content, "application/pdf")})
+                response.raise_for_status()
+                data = response.json()
+            if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+                result = data[0]
+                if (not result.get("error") and result.get("filename") == filename and result.get("filearea") == "draft"
+                        and type(result.get("itemid")) is int and result["itemid"] > 0):
+                    return result["itemid"]
+        except (httpx.HTTPError, ValueError):
+            pass
+        raise MoodleError(502, "Moodle no confirmó la carga del PDF.")
+
     async def archive_preview(self, data: bytes) -> list[dict[str, str]]:
         async with self.document_slots:
             return await asyncio.to_thread(archive_contents, data, preview=True)
@@ -250,7 +266,7 @@ class MoodleMobile:
         async with self.document_slots:
             return await asyncio.to_thread(extract_archive_entry, data, identifier)
 
-    async def instructions(self, token: str, course_id: int, assignment_id: int) -> Instructions:
+    async def instructions(self, token: str, course_id: int, assignment_id: int, allow_title_only: bool = False) -> Instructions:
         task = await self.assignment(token, course_id, assignment_id)
         description = "\n\n".join(dict.fromkeys(filter(None, (plain_text(task.get("intro") or ""),
                                                              plain_text(task.get("activity") or "")))))
@@ -281,7 +297,7 @@ class MoodleMobile:
                     break
         if excerpts:
             description = "\n\n".join([description[:MAX_CONTEXT // 2], *excerpts]).strip()[:MAX_CONTEXT]
-        if not description:
+        if not description and not allow_title_only:
             if file_error is not None:
                 raise file_error
             if files:
@@ -303,9 +319,9 @@ async def mobile_tool(mobile: MoodleMobile, token: str, name: str, arguments: di
         return CallToolResult(content=[], structured_content=data)
 
     @server.tool()
-    async def get_assignment_instructions(course_id: int, assignment_id: int) -> CallToolResult:
+    async def get_assignment_instructions(course_id: int, assignment_id: int, allow_title_only: bool = False) -> CallToolResult:
         try:
-            data = (await mobile.instructions(token, course_id, assignment_id)).model_dump()
+            data = (await mobile.instructions(token, course_id, assignment_id, allow_title_only)).model_dump()
         except MoodleError as error:
             data = {"error": error.message, "status": error.status}
         return CallToolResult(content=[], structured_content=data)

@@ -16,9 +16,12 @@ from sqlalchemy import text
 from .accounts import Accounts, metadata
 from .institutional import InstitutionalAccounts
 from .moodle import Moodle, MoodleCredentials, MoodleError, TaskPreview
+from .moodle_delivery import check_file_submission, declaration, deliver_pdf
 from .moodle_mobile import Instructions, MoodleMobile, mobile_tool
 from .openai_access import DEFAULT_MODEL, check_model_access
 from .tutor import Tutor, TutorUnavailable
+from .tutor_documents import TutorDocuments, public_document
+from .tutor_references import TutorReferences, reference_name
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 
@@ -43,8 +46,12 @@ class InstitutionalCallback(BaseModel):
 
 class TutorMessage(BaseModel):
     course_id: int = Field(gt=0)
-    mode: Literal["orientar", "borrador"]
-    prompt: str = Field(default="", max_length=600)
+    mode: Literal["orientar", "borrador", "generar"]
+    prompt: str = Field(default="", max_length=4_000)
+
+
+class DeliveryConfirmation(BaseModel):
+    statement_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 PositiveId = Annotated[int, Path(gt=0)]
@@ -79,10 +86,13 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
                mobile_api: MoodleMobile | None = None, tutor_api: Tutor | None = None) -> FastAPI:
     accounts = Accounts(database_url)
     institutional = InstitutionalAccounts(accounts, moodle.url)
+    documents = TutorDocuments(accounts)
+    references = TutorReferences(accounts)
     mobile = mobile_api or MoodleMobile(moodle.url)
     tutor = tutor_api or Tutor(openai_api_key, openai_model)
     rate_limit = RateLimit()
     password_slots = asyncio.Semaphore(3)
+    reference_slots = asyncio.Semaphore(2)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -216,7 +226,9 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
             })
         except MoodleError as error:
             raise moodle_http_error(error) from None
-        return {**quota, **data}
+        files = await run_in_threadpool(references.for_task, owner, course_id, assignment_id)
+        document = await run_in_threadpool(documents.latest, owner, course_id, assignment_id)
+        return {**quota, **data, "references": files, "document": document}
 
     @app.get("/v2/moodle/courses/{course_id}/assignments/{assignment_id}/attachments/{attachment_id}")
     async def assignment_file(course_id: PositiveId, assignment_id: PositiveId, attachment_id: AttachmentId,
@@ -258,20 +270,92 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
             raise HTTPException(503, "El tutor todavía no está disponible.")
         try:
             data = await mobile_tool(mobile, credential, "get_assignment_instructions", {
-                "course_id": body.course_id, "assignment_id": assignment_id,
+                "course_id": body.course_id, "assignment_id": assignment_id, "allow_title_only": body.mode == "generar",
             })
             task = Instructions.model_validate(data)
+            examples = await run_in_threadpool(references.context, owner, body.course_id, assignment_id)
+            student = (await mobile.identity(credential)).name if body.mode == "generar" else None
             previous = await run_in_threadpool(institutional.reserve_tutor_task, owner, assignment_id)
-            answer = await tutor.answer(task, body.mode, body.prompt.strip(), previous)
+            answer = await tutor.answer(task, body.mode, body.prompt.strip(), previous,
+                                        references=examples, student_name=student)
         except MoodleError as error:
             raise moodle_http_error(error) from None
         except TutorUnavailable:
             raise HTTPException(502, "El proveedor de IA no pudo completar el mensaje.") from None
+        document = None
         if answer:
-            await run_in_threadpool(institutional.save_answer, owner, assignment_id, answer)
+            if body.mode == "generar":
+                document = await run_in_threadpool(documents.store, owner, body.course_id, assignment_id,
+                                                   task.title, answer.text, answer.cover_only)
+            await run_in_threadpool(institutional.save_answer, owner, assignment_id, answer.text)
         quota = await run_in_threadpool(institutional.tutor_status, owner, assignment_id)
-        return {**quota, "accepted": bool(answer),
-                "answer": answer or "Puedo ayudarte con la consigna de esta tarea de Moodle."}
+        return {**quota, "accepted": bool(answer), "document": document,
+                "answer": answer.text if answer else "Puedo ayudarte a preparar la entrega de esta tarea de Moodle."}
+
+    @app.post("/v2/moodle/courses/{course_id}/assignments/{assignment_id}/references", status_code=201)
+    async def add_reference(course_id: PositiveId, assignment_id: PositiveId, request: Request,
+                            session=Depends(institutional_session)):
+        owner, credential, _ = session
+        try:
+            name, limit = reference_name(request.headers.get("X-Reference-Name", ""))
+            await mobile.assignment(credential, course_id, assignment_id)
+            async with asyncio.timeout(45), reference_slots:
+                data = bytearray()
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > limit:
+                        raise MoodleError(413, f"El archivo supera {limit // (1024 * 1024)} MB.")
+                    data.extend(chunk)
+                return await run_in_threadpool(references.add, owner, course_id, assignment_id, name, bytes(data))
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
+        except TimeoutError:
+            raise HTTPException(408, "La carga tardó demasiado. Puedes volver a intentarla.") from None
+
+    @app.delete("/v2/moodle/courses/{course_id}/assignments/{assignment_id}/references/{reference_id}", status_code=204)
+    def remove_reference(course_id: PositiveId, assignment_id: PositiveId, reference_id: AttachmentId,
+                         session=Depends(institutional_session)):
+        references.remove(session[0], course_id, assignment_id, reference_id)
+        return Response(status_code=204)
+
+    document_route = "/v2/moodle/courses/{course_id}/assignments/{assignment_id}/documents/{document_id}"
+
+    @app.get(document_route + "/pdf")
+    def document_pdf(course_id: PositiveId, assignment_id: PositiveId, document_id: AttachmentId,
+                     session=Depends(institutional_session)):
+        try:
+            document = documents.get(session[0], course_id, assignment_id, document_id)
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
+        response = attachment_response(document["filename"], document["pdf"])
+        response.headers["Content-Type"] = "application/pdf"
+        return response
+
+    @app.get(document_route + "/requirements")
+    async def delivery_requirements(course_id: PositiveId, assignment_id: PositiveId, document_id: AttachmentId,
+                                    session=Depends(institutional_session)):
+        try:
+            document = await run_in_threadpool(documents.get, session[0], course_id, assignment_id, document_id)
+            task = await mobile.assignment(session[1], course_id, assignment_id)
+            check_file_submission(task, len(document["pdf"]))
+            return {"declaration": declaration(task)}
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
+
+    @app.post(document_route + "/submit")
+    async def submit_document(course_id: PositiveId, assignment_id: PositiveId, document_id: AttachmentId,
+                              body: DeliveryConfirmation, session=Depends(institutional_session)):
+        try:
+            document = await run_in_threadpool(documents.claim, session[0], course_id, assignment_id, document_id)
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
+        if document["status"] == "submitted":
+            return public_document(document)
+        try:
+            status, notice = await deliver_pdf(mobile, session[1], course_id, assignment_id, document, body.statement_digest)
+        except MoodleError as error:
+            status = "pending" if document["previous_status"] in {"pending", "sending"} else "ready"
+            notice = error.message
+        return await run_in_threadpool(documents.finish, document_id, document["lease"], status, notice)
 
     return app
 

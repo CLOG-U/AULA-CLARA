@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -43,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ec.edu.aulaclara.data.remote.MoodleCatalog
 import ec.edu.aulaclara.data.remote.MoodleTask
+import ec.edu.aulaclara.data.remote.TutorDocument
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -246,31 +250,96 @@ private fun formatDue(task: MoodleTask) =
 
 @Composable
 private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewModel) {
-    var request by remember(tutor.task.id) { mutableStateOf("") }
+    var request by rememberSaveable(tutor.task.id) { mutableStateOf("") }
     val status = tutor.quota
     val allowed = status != null && (status.used || status.remaining > 0) && !state.busy
     PageColumn {
         TextButton(vm::closeTutor) { Text("Volver a las tareas") }
-        PageTitle("Tutor de IA", tutor.task.title)
+        PageTitle("Asistente de IA", tutor.task.title)
         status?.let {
             Text("Cupos restantes de tareas: ${it.remaining} de ${it.taskLimit}")
         }
         InfoBox("El primer mensaje de una tarea usa un cupo. Puedes seguir trabajando la misma tarea con el tutor.")
-        if (tutor.attachments.isNotEmpty()) AttachmentPanel(tutor, state.busy, vm)
+        if (tutor.attachments.isNotEmpty() || tutor.moodleUrl != null) AttachmentPanel(tutor, state.busy, vm)
+        ReferencePanel(tutor, state.busy || status == null, vm)
+        tutor.document?.let { DocumentPanel(it, state.busy, vm) }
         SelectionContainer {
-            if (tutor.answer.isNotEmpty()) Text(tutor.answer)
+            if (tutor.answer.isNotEmpty() && tutor.answer != tutor.document?.body) Text(tutor.answer)
         }
-        OutlinedTextField(request, { request = it.take(600) }, label = { Text("Pregunta sobre esta consigna") },
-            enabled = allowed, modifier = Modifier.fillMaxWidth(), maxLines = 4)
-        OutlinedButton({ vm.tutorAnswer("orientar", request); request = "" }, enabled = allowed) {
-            Text("Pedir orientación")
+        OutlinedTextField(request, { request = it.take(4_000) }, label = { Text("Instrucciones para generar la tarea") },
+            enabled = allowed, modifier = Modifier.fillMaxWidth(), maxLines = 6)
+        OutlinedButton({ vm.tutorAnswer("orientar", request) }, enabled = allowed) {
+            Text("Explicar la tarea")
         }
-        Button({ vm.tutorAnswer("borrador", request); request = "" }, enabled = allowed, modifier = Modifier.fillMaxWidth()) {
-            Text("Generar borrador")
+        Button({ vm.tutorAnswer("generar", request) }, enabled = allowed, modifier = Modifier.fillMaxWidth()) {
+            Text("Generar entrega")
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.notice?.let { InfoBox(it) }
         state.error?.let { InfoBox(it, error = true) }
+    }
+    tutor.deliveryReview?.let { review ->
+        AlertDialog(onDismissRequest = vm::closeDeliveryReview,
+            title = { Text("Confirmar entrega en Moodle") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Se enviará el PDF de ${tutor.task.title} a Moodle para calificación.")
+                    review.declaration?.let { Text(it.text) }
+                }
+            },
+            confirmButton = { TextButton(vm::confirmDelivery) { Text(if (review.declaration == null) "Confirmar envío" else "Aceptar y enviar") } },
+            dismissButton = { TextButton(vm::closeDeliveryReview) { Text("Volver a revisar") } })
+    }
+}
+
+@Composable
+private fun ReferencePanel(tutor: TutorUi, busy: Boolean, vm: MoodleViewModel) {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
+        vm.addReferences(files, context.contentResolver)
+    }
+    var expanded by rememberSaveable(tutor.task.id) { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Documentos de referencia", style = MaterialTheme.typography.titleMedium)
+        Text("Añade ejemplos para esta tarea. Aula Clara guarda el texto legible para que la IA pueda consultarlo.",
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedButton({ picker.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Añadir documentos") }
+        tutor.references.forEach { reference ->
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    CourseDisclosure(reference.name, "Ejemplo para esta tarea", expanded == reference.id,
+                        Modifier.fillMaxWidth()) { expanded = if (expanded == reference.id) null else reference.id }
+                    if (expanded == reference.id) SelectionContainer { Text(reference.excerpt) }
+                    TextButton({ vm.removeReference(reference) }, enabled = !busy) { Text("Quitar referencia") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DocumentPanel(document: TutorDocument, busy: Boolean, vm: MoodleViewModel) {
+    val context = LocalContext.current
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) vm.savePdf(document, uri, context.contentResolver)
+    }
+    var expanded by rememberSaveable(document.id) { mutableStateOf(true) }
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val status = when (document.status) {
+                "submitted" -> "Entregada en Moodle"
+                "pending", "sending" -> "Envío pendiente de confirmación"
+                else -> "PDF guardado en Aula Clara"
+            }
+            CourseDisclosure("Entrega generada", status, expanded, Modifier.fillMaxWidth()) { expanded = !expanded }
+            if (expanded) SelectionContainer { Text(document.body) }
+            if (document.notice.isNotBlank()) InfoBox(document.notice)
+            OutlinedButton({ save.launch(document.fileName) }, enabled = !busy) { Text("Guardar PDF") }
+            if (document.status != "submitted") {
+                PrimaryButton(if (document.status == "pending" || document.status == "sending") "Revisar envío" else "Preparar envío a Moodle",
+                    { vm.reviewDelivery(document) }, enabled = !busy)
+            }
+        }
     }
 }
 
@@ -289,7 +358,7 @@ private fun AttachmentPanel(tutor: TutorUi, busy: Boolean, vm: MoodleViewModel) 
         pendingEntry = null
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Archivos de Moodle", style = MaterialTheme.typography.titleMedium)
+        if (tutor.attachments.isNotEmpty()) Text("Archivos de Moodle", style = MaterialTheme.typography.titleMedium)
         tutor.attachments.forEach { file ->
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {

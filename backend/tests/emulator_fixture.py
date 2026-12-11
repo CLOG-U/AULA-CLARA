@@ -8,7 +8,7 @@ from zipfile import ZipFile
 from aulaclara.api import create_app
 from aulaclara.moodle import Moodle, MoodleError
 from aulaclara.moodle_mobile import Assignment, Course, Identity, MoodleMobile, Snapshot
-from aulaclara.tutor import Tutor
+from aulaclara.tutor import Tutor, TutorOutput
 
 SITE = "https://moodle.example.com"
 
@@ -21,6 +21,13 @@ def fixture_archive() -> bytes:
 
 
 class FixtureMoodleMobile(MoodleMobile):
+    def __init__(self, url):
+        super().__init__(url)
+        self.drafts = {}
+        self.submissions = {}
+        self.uploads = 0
+        self.interrupt_save = False
+
     async def identity(self, token):
         return Identity(id=ord(token[0]), name="Estudiante Moodle", username="estudiante",
                         email=f"{token[0]}-estudiante@example.com")
@@ -45,7 +52,9 @@ class FixtureMoodleMobile(MoodleMobile):
         if assignment_id not in range(1, 7) or course_id != expected_course:
             raise MoodleError(404, "La tarea no está disponible en tu cuenta de Moodle.")
         task = {"name": f"Actividad de prueba {assignment_id}", "cmid": 40 + assignment_id,
-                "intro": "Explica el ciclo del agua."}
+                "intro": "Explica el ciclo del agua.", "requiresubmissionstatement": 1,
+                "submissionstatement": "<p>Confirmo que revisé esta entrega.</p>",
+                "configs": [{"plugin": "file", "subtype": "assignsubmission", "name": "enabled", "value": "1"}]}
         if assignment_id == 1:
             task.update(intro="", introattachments=[{
                 "filename": "Formatos F5, F6.zip", "filesize": len(fixture_archive()),
@@ -56,20 +65,48 @@ class FixtureMoodleMobile(MoodleMobile):
     async def download(self, token, attachment):
         return fixture_archive()
 
+    async def upload_draft(self, token, filename, content):
+        assert content.startswith(b"%PDF-")
+        self.uploads += 1
+        self.drafts[(token, self.uploads)] = {"filename": filename, "filesize": len(content)}
+        return self.uploads
+
+    async def request(self, token, function, **fields):
+        key = (token, fields.get("assignid", fields.get("assignmentid")))
+        if function == "mod_assign_get_submission_status":
+            return {"lastattempt": {"canedit": True, "cansubmit": True, "locked": False,
+                                    "submissionsenabled": True, "submission": self.submissions.get(key)}}
+        if function == "mod_assign_save_submission":
+            file = self.drafts[(token, fields["plugindata[files_filemanager]"])]
+            self.submissions[key] = {"status": "draft", "plugins": [{"type": "file", "fileareas": [{"files": [file]}]}]}
+            if self.interrupt_save:
+                self.interrupt_save = False
+                raise MoodleError(502, "Se perdió la respuesta del guardado.")
+            return []
+        if function == "mod_assign_submit_for_grading":
+            assert fields["acceptsubmissionstatement"] == 1
+            self.submissions[key]["status"] = "submitted"
+            return []
+        raise AssertionError(function)
+
 
 class FixtureTutor(Tutor):
     def __init__(self):
         super().__init__("fixture", "fixture")
         self.requests = []
 
-    async def answer(self, task, mode, request, previous):
-        self.requests.append((task, mode, request))
-        return None if "ajeno" in request else "Borrador de prueba sobre el ciclo del agua."
+    async def answer(self, task, mode, request, previous, *, references=None, student_name=None):
+        self.requests.append((task, mode, request, references))
+        if "ajeno" in request:
+            return None
+        if mode == "generar":
+            return TutorOutput(f"# Portada de prueba\n{student_name}\nCiclo del agua", cover_only=True)
+        return TutorOutput("Borrador de prueba sobre el ciclo del agua.")
 
 
-def fixture_app(database_url: str, tutor: FixtureTutor | None = None):
+def fixture_app(database_url: str, tutor: FixtureTutor | None = None, mobile: FixtureMoodleMobile | None = None):
     return create_app(database_url, Moodle(SITE, "America/Guayaquil"),
-                      mobile_api=FixtureMoodleMobile(SITE), tutor_api=tutor or FixtureTutor())
+                      mobile_api=mobile or FixtureMoodleMobile(SITE), tutor_api=tutor or FixtureTutor())
 
 
 def app():

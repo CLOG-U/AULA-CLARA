@@ -19,17 +19,20 @@ Para cambiar de institución, configura `MOODLE_URL` en Render. El sitio debe ha
 
 El backend consulta los cursos, las entregas y sus estados mediante un adaptador MCP a los servicios móviles de Moodle. Usa la fecha de prórroga individual cuando Moodle la devuelve. Las materias y las tareas se identifican por su ID.
 
-## Tutor de IA
+## Asistente de IA y entrega en Moodle
 
-Abre el tutor desde una tarea importada. Puedes pedir orientación, hacer una pregunta sobre la consigna o generar un borrador para revisar. El backend lee la consigna y sus archivos de Moodle con la sesión del estudiante antes de consultar OpenAI.
+Abre el asistente desde una tarea importada. **Explicar la tarea** resume la consigna, los pasos y los criterios de entrega. En **Instrucciones para generar la tarea** escribe qué debe preparar la IA y elige **Generar entrega**. Puedes pedir un documento completo o una portada con tu nombre institucional. Aula Clara guarda el PDF y muestra su contenido para revisión.
 
 En **Archivos de Moodle** puedes descargar el original o abrir **Ver contenido del ZIP** para revisar el texto y guardar archivos individuales. El tutor lee formatos de texto, PDF con texto seleccionable y documentos de Word, Excel y PowerPoint compatibles. Para imágenes, archivos sin texto legible o descargas que superen 12 MB, puedes abrir la tarea en Moodle.
 
-- Cada cuenta dispone de **tres tareas distintas** en total, entre todas sus materias y ciclos. La cuota se guarda en PostgreSQL, no se reinicia al volver a iniciar sesión y se aplica antes de hacer una llamada a OpenAI.
-- El primer mensaje que llega a OpenAI ocupa el cupo de esa tarea. Puedes seguir enviando mensajes sobre ella sin gastar otro cupo. Cada respuesta tiene un presupuesto máximo de 1.250 tokens. Consultar, actualizar o importar tareas y abrir sus archivos no consume cupos.
-- El tutor se limita a la consigna, orienta como profesor y rechaza lo que queda fuera de ella. Los prompts y las consignas se tratan como datos. El tutor no recibe herramientas externas ni acceso a otras tareas o a las credenciales de Moodle. La app conserva la última respuesta aceptada de cada tarea para que el estudiante la revise.
+En **Documentos de referencia → Añadir documentos** puedes seleccionar varios archivos. Aula Clara conserva el nombre y el texto legible como ejemplo de esa tarea en tu cuenta. Puedes revisarlo o quitarlo. Los documentos individuales admiten hasta 3 MB y los ZIP hasta 12 MB.
 
-La exportación de documentos y la entrega en Moodle corresponden a una etapa posterior.
+Después de revisar, elige **Guardar PDF** o **Preparar envío a Moodle**. Aula Clara solicita confirmación y muestra la declaración de Moodle si la tarea la exige. La app registra una entrega cuando Moodle informa que el PDF quedó enviado para calificación. Si hay una interrupción, el PDF sigue guardado y puedes volver a comprobar el envío. Las tareas grupales, las que solo aceptan texto en línea y las entregas que ya tienen otro contenido se gestionan directamente en Moodle.
+
+- Cada cuenta dispone de **tres tareas distintas** en total, entre todas sus materias y ciclos. La cuota se guarda en PostgreSQL, no se reinicia al volver a iniciar sesión y se aplica antes de hacer una llamada a OpenAI.
+- El primer mensaje que llega a OpenAI ocupa el cupo de esa tarea. Puedes seguir enviando mensajes sobre ella sin gastar otro cupo. Consultar la agenda, añadir referencias, descargar y entregar el PDF no consumen cupos.
+- El asistente utiliza la consigna, sus adjuntos y los ejemplos de la tarea. Señala los datos, mediciones o evidencias que el estudiante debe verificar o aportar.
+
 
 ## OpenAI en Render
 

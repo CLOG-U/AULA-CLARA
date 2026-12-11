@@ -98,9 +98,18 @@ class MvpJourneyTest {
         awaitMoodleText("Explica el ciclo del agua y completa el formato de observaciones.")
         ui.onNodeWithText("Guardar archivo extraído").assertExists()
         ui.onNodeWithText("Cerrar contenido").performScrollTo().performClick()
-        ui.onNodeWithText("Generar borrador").performScrollTo().performClick()
-        awaitMoodleText("Borrador de prueba sobre el ciclo del agua.")
+        ui.onNodeWithText("Añadir documentos").assertExists()
+        ui.onNodeWithText("Generar entrega").performScrollTo().performClick()
+        awaitMoodleText("Entrega generada")
         ui.onNodeWithText("Cupos restantes de tareas: 2 de 3").assertExists()
+        ui.onNodeWithText("Preparar envío a Moodle").performScrollTo().performClick()
+        awaitMoodleText("Confirmo que revisé esta entrega.")
+        ui.onNodeWithText("Volver a revisar").performClick()
+        ui.onNodeWithText("Entregada en Moodle").assertDoesNotExist()
+        ui.onNodeWithText("Preparar envío a Moodle").performScrollTo().performClick()
+        awaitMoodleText("Aceptar y enviar")
+        ui.onNodeWithText("Aceptar y enviar").performClick()
+        awaitMoodleText("Entregada en Moodle")
     }
 
     private fun awaitMoodleText(expected: String) {
