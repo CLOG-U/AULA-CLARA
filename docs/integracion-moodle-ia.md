@@ -38,3 +38,10 @@ DATABASE_URL=sqlite:///./aula-clara.db MOODLE_URL=https://aulavirtualmoodle.ulea
 3. Ingresar a la agenda y elegir **Ajustes → Moodle → Crear cuenta de integración**. Crear una contraseña de Aula Clara de al menos 12 caracteres. La sesión remota se conserva en memoria mientras se usa la app y vence en el servidor tras 12 horas. La sesión de Room conserva su flujo local.
 4. Ingresar el usuario y la contraseña de la cuenta de prueba de Moodle. Verificar que **Consultar tareas** muestre hasta tres. Si Microsoft solicita verificación adicional, el piloto informa que no pudo completar el acceso. La consulta usa un proceso MCP aislado y descarta las credenciales y archivos temporales al finalizar.
 5. Cerrar la sesión de integración y probar otra cuenta. Para verificar el servidor sin Moodle real, ejecutar `uv run --locked pytest -q` desde `backend`.
+
+Para ejecutar la prueba instrumentada `moodleAccountCanSeeAtMostThreeTasks` desde Android Studio, levantar el servidor simulado en lugar del comando anterior y conservar la URL local del paso 2. La prueba crea sus cuentas y verifica que la app muestra tres de las cuatro tareas de prueba.
+
+```bash
+DATABASE_URL=sqlite:///./aula-clara-emulator.db \
+  uv run --locked python -m uvicorn emulator_fixture:app --app-dir tests --port 8000
+```

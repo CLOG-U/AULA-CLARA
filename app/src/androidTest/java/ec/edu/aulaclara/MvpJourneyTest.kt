@@ -48,15 +48,32 @@ class MvpJourneyTest {
         bitmap.recycle()
     }
 
-    @Test fun moodleRegistrationIsAccessibleFromSettings() {
-        demo()
+    @Test fun moodleAccountCanSeeAtMostThreeTasks() {
+        ui.waitUntil(30_000) { ui.onAllNodesWithText("Crear cuenta").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Crear cuenta").performScrollTo().performClick()
+        ui.onNodeWithTag("register_name").performTextInput("Estudiante Moodle")
+        ui.onNodeWithTag("auth_email").performTextInput("moodle${System.nanoTime()}@example.com")
+        ui.onNodeWithTag("auth_password").performTextInput("AgendaPrueba2026")
+        ui.onNodeWithText("Confirmar contraseña").performScrollTo().performTextInput("AgendaPrueba2026")
+        clickTag("auth_submit")
+        waitForText("Hola, Estudiante")
         ui.onNodeWithTag("nav_settings").performClick()
         ui.onNodeWithText("Moodle").performScrollTo().performClick()
         waitForText("Consulta hasta tres tareas pendientes.")
         ui.onNodeWithText("Crear cuenta de integración").performScrollTo().performClick()
         ui.onNodeWithText("Registrar cuenta").performScrollTo().assertIsNotEnabled()
-        ui.onNodeWithText("Volver a ajustes").performScrollTo().performClick()
-        waitForText("Ajustes")
+        ui.onNodeWithText("Contraseña de integración").performTextInput("IntegracionPrueba2026")
+        ui.onNodeWithText("Registrar cuenta").performScrollTo().performClick()
+        waitForText("Usuario de Moodle")
+        ui.onNodeWithText("Usuario de Moodle").performTextReplacement("estudiante")
+        ui.onNodeWithText("Contraseña de Moodle").performTextInput("moodle-prueba")
+        ui.onNodeWithText("Consultar tareas").performScrollTo().performClick()
+        waitForText("Actividad de prueba 3")
+        ui.onNodeWithText("Actividad de prueba 1").assertExists()
+        ui.onNodeWithText("Actividad de prueba 2").assertExists()
+        ui.onNodeWithText("Actividad de prueba 4").assertDoesNotExist()
+        ui.onNodeWithText("Cerrar sesión de integración").performScrollTo().performClick()
+        waitForText("Iniciar sesión en la integración")
     }
 
     @Test fun createEditCompleteAndDeleteDelivery() {

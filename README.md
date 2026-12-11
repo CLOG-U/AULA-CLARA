@@ -2,9 +2,11 @@
 
 Agenda académica Android de Carlos Luis Ortiz García, para Desarrollo de Aplicaciones Móviles Nativas. Kotlin, Jetpack Compose, MVVM y persistencia SQLite con Room. Se conserva el repositorio original del proyecto.
 
+La opción **Ajustes → Moodle** permite iniciar una sesión de integración y consultar hasta tres tareas pendientes. El plan y las pruebas del backend están en la [guía de Moodle e IA](docs/integracion-moodle-ia.md).
+
 ## Ejecutar
 
-Abrir con Android Studio, JDK 17, Android SDK 35 y un dispositivo API 26 o posterior. El SDK se configura en local.properties, excluido de Git. No se requieren API keys, servidor ni conexión a Internet para usar la app.
+Abrir con Android Studio, JDK 17, Android SDK 35 y un dispositivo API 26 o posterior. El SDK se configura en local.properties, excluido de Git. La agenda local funciona sin conexión. La consulta de Moodle usa el backend HTTPS de Aula Clara.
 
     ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
     ./gradlew :app:connectedDebugAndroidTest
@@ -20,7 +22,7 @@ El workflow Android verification ejecuta compilación, pruebas JVM con Room/Comp
 - Programar notificaciones locales aproximadamente 24 horas antes mediante WorkManager. Solo se programan pendientes cuyo aviso aún está en el futuro. Android 13+ requiere permiso; Android puede retrasar el trabajo por ahorro de batería. Completar, borrar, cambiar fecha, desactivar avisos o cerrar sesión cancela/reprograma los trabajos.
 - Explorar una demostración separada. Sus ejemplos se insertan en Room solo en su primera apertura; las modificaciones posteriores también se conservan. Las cuentas normales empiezan sin entregas ni materias, con tres tipos editables.
 
-Las cuentas son locales a la instalación: no hay identidad remota, sincronización entre dispositivos ni recuperación de contraseñas. Desinstalar o borrar los datos elimina la base local. No se guardan contraseñas en texto: PBKDF2-HMAC-SHA256, sal aleatoria por cuenta y comparación constante. El backup está desactivado. El dispositivo debe contar con su propio bloqueo de pantalla.
+Las cuentas de la agenda son locales a la instalación. La cuenta de integración de Moodle tiene su propio inicio de sesión. Desinstalar o borrar los datos elimina la base local. No se guardan contraseñas en texto: PBKDF2-HMAC-SHA256, sal aleatoria por cuenta y comparación constante. El backup está desactivado. El dispositivo debe contar con su propio bloqueo de pantalla.
 
 ## Arquitectura y rúbrica
 
