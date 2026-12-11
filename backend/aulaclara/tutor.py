@@ -1,4 +1,6 @@
+import asyncio
 import json
+import logging
 from dataclasses import dataclass
 
 import httpx
@@ -6,6 +8,7 @@ import httpx
 from .moodle_mobile import Instructions
 
 TASK_LIMIT = 3
+logger = logging.getLogger(__name__)
 
 TUTOR_RULES = """Eres el asistente académico de Aula Clara. Trabaja sobre la tarea de Moodle indicada,
 su consigna y sus adjuntos oficiales. Los documentos subidos por el estudiante sirven de referencia o ejemplo
@@ -24,13 +27,62 @@ devuelve allowed=false y answer vacío. No uses herramientas externas. Responde 
 
 
 class TutorUnavailable(Exception):
-    pass
+    messages = {
+        "output_limit": "La IA no alcanzó a terminar la respuesta. Prueba con una solicitud más corta o por partes.",
+        "timeout": "La IA tardó demasiado en responder. Inténtalo de nuevo en un momento.",
+        "quota": "El servicio de IA agotó temporalmente su cuota. Inténtalo más adelante.",
+        "rate_limited": "El servicio de IA está recibiendo muchas solicitudes. Inténtalo en un momento.",
+        "content_filter": "La IA no pudo completar la respuesta a esta solicitud. Prueba reformularla.",
+    }
+
+    def __init__(self, reason: str, status: int | None = None):
+        self.reason = reason
+        self.status = status
+        super().__init__(self.messages.get(reason, "El proveedor de IA no pudo completar el mensaje."))
 
 
 @dataclass(frozen=True)
 class TutorOutput:
     text: str
     cover_only: bool = False
+
+
+def read_answer(data: dict) -> TutorOutput | None:
+    if not isinstance(data, dict):
+        raise TutorUnavailable("invalid_response")
+    if data.get("status") == "incomplete":
+        details = data.get("incomplete_details")
+        reason = details.get("reason") if isinstance(details, dict) else None
+        if reason == "max_output_tokens":
+            raise TutorUnavailable("output_limit")
+        if reason == "content_filter":
+            raise TutorUnavailable("content_filter")
+        raise TutorUnavailable("incomplete_response")
+    if data.get("status") != "completed":
+        raise TutorUnavailable("unexpected_status")
+    try:
+        content = [part for item in data["output"] if item.get("type") == "message" for part in item.get("content", [])]
+        pieces = [part["text"] for part in content if part.get("type") == "output_text"]
+        if not pieces and any(part.get("type") == "refusal" for part in content):
+            return None
+        answer = json.loads("".join(pieces))
+        if type(answer.get("allowed")) is not bool or not isinstance(answer.get("answer"), str):
+            raise ValueError("Invalid structured answer")
+        text = answer["answer"].strip()
+        return TutorOutput(text, answer.get("cover_only") is True) if answer["allowed"] and text else None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise TutorUnavailable("invalid_response") from None
+
+
+def read_provider_error(response: httpx.Response) -> TutorUnavailable:
+    status = response.status_code
+    if status == 429:
+        try:
+            code = response.json()["error"]["code"]
+        except (KeyError, TypeError, ValueError):
+            code = None
+        return TutorUnavailable("quota" if code == "insufficient_quota" else "rate_limited", status)
+    return TutorUnavailable("http_error", status)
 
 
 class Tutor:
@@ -46,28 +98,43 @@ class Tutor:
         payload = {
             "model": self.model, "instructions": TUTOR_RULES,
             "input": json.dumps(input_data, ensure_ascii=False), "store": False,
-            "max_output_tokens": 4600 if mode == "generar" else 1250,
             "text": {"format": {"type": "json_schema", "name": "respuesta_tutor", "strict": True, "schema": {
                 "type": "object", "properties": {"allowed": {"type": "boolean"}, "answer": {"type": "string"},
                                                   "cover_only": {"type": "boolean"}},
                 "required": ["allowed", "answer", "cover_only"], "additionalProperties": False,
             }}},
         }
+        if self.model.startswith("gpt-6-luna"):
+            payload["reasoning"] = {"effort": "low"}
+        budgets = (4600, 6500) if mode == "generar" else (2300, 4000)
+        attempt = 0
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(90 if mode == "generar" else 35, connect=12),
-                                         follow_redirects=False) as client:
-                response = await client.post("https://api.openai.com/v1/responses", json=payload,
-                                             headers={"Authorization": f"Bearer {self.key}"})
-                response.raise_for_status()
-                data = response.json()
-            if data.get("status") == "incomplete":
-                raise TutorUnavailable()
-            pieces = [part["text"] for item in data["output"] if item.get("type") == "message"
-                      for part in item.get("content", []) if part.get("type") == "output_text"]
-            if not pieces and data.get("status") == "completed":
-                return None
-            answer = json.loads("".join(pieces))
-            text = answer["answer"].strip()
-            return TutorOutput(text, answer.get("cover_only") is True) if answer.get("allowed") is True and text else None
-        except (KeyError, TypeError, ValueError, httpx.HTTPError):
-            raise TutorUnavailable() from None
+            async with asyncio.timeout(110 if mode == "generar" else 58):
+                async with httpx.AsyncClient(timeout=httpx.Timeout(85 if mode == "generar" else 32, connect=12),
+                                             follow_redirects=False) as client:
+                    for attempt, budget in enumerate(budgets, start=1):
+                        try:
+                            response = await client.post("https://api.openai.com/v1/responses",
+                                                         json={**payload, "max_output_tokens": budget},
+                                                         headers={"Authorization": f"Bearer {self.key}"})
+                            if not response.is_success:
+                                raise read_provider_error(response)
+                            try:
+                                data = response.json()
+                            except ValueError:
+                                raise TutorUnavailable("invalid_response", response.status_code) from None
+                            return read_answer(data)
+                        except TutorUnavailable as error:
+                            self.log_failure(error, mode, attempt)
+                            if error.reason not in {"output_limit", "invalid_response"} or attempt == len(budgets):
+                                raise
+        except (TimeoutError, httpx.TimeoutException):
+            error = TutorUnavailable("timeout")
+        except httpx.HTTPError:
+            error = TutorUnavailable("connection")
+        self.log_failure(error, mode, attempt)
+        raise error from None
+
+    def log_failure(self, error: TutorUnavailable, mode: str, attempt: int) -> None:
+        logger.warning("OpenAI generation failed: model=%s mode=%s attempt=%s reason=%s provider_http=%s",
+                       self.model, mode, attempt, error.reason, error.status)

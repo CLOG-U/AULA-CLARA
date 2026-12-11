@@ -280,8 +280,8 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
                                         references=examples, student_name=student)
         except MoodleError as error:
             raise moodle_http_error(error) from None
-        except TutorUnavailable:
-            raise HTTPException(502, "El proveedor de IA no pudo completar el mensaje.") from None
+        except TutorUnavailable as error:
+            raise HTTPException(502, str(error)) from None
         document = None
         if answer:
             if body.mode == "generar":
