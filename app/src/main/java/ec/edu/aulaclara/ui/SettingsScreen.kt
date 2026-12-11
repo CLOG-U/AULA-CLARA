@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ec.edu.aulaclara.data.DeliveryOrder
+import ec.edu.aulaclara.BuildConfig
 import android.Manifest
 import android.os.Build
 import android.content.pm.PackageManager
@@ -21,11 +22,13 @@ import androidx.core.content.ContextCompat
 @Composable
 internal fun SettingsScreen(
     state: SettingsUiState,
+    updates: AppUpdateState,
     onTheme: (String) -> Unit,
     onReminders: (Boolean) -> Unit,
     onOrder: (DeliveryOrder) -> Unit,
     onSignOut: () -> Unit,
     onMoodle: () -> Unit,
+    onCheckUpdate: () -> Unit,
 ) {
     var logout by rememberSaveable { mutableStateOf(false) }
     var permissionDenied by rememberSaveable { mutableStateOf(false) }
@@ -75,7 +78,11 @@ internal fun SettingsScreen(
             }
         }
         InfoBox("Tu agenda y tus preferencias se guardan en este dispositivo. Cerrar sesión conserva los datos para tu próximo acceso.")
-        Text("Aula Clara · Etapa 4", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SectionLabel("ACTUALIZACIONES")
+        Text("Versión instalada ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
+        OutlinedButton(onCheckUpdate, enabled = !updates.checking) { Text("Buscar actualizaciones") }
+        if (updates.checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+        updates.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
     if (logout) AlertDialog(onDismissRequest = { logout = false }, title = { Text("¿Cerrar sesión?") },
         text = { Text("Volverás al acceso. Tus materias, entregas y preferencias seguirán guardadas en este dispositivo.") },

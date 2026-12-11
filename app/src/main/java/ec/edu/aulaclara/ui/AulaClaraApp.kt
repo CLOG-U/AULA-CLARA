@@ -27,12 +27,18 @@ private data class Destination(val route: String, val label: String, val icon: I
 @Composable
 internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> Unit) {
     val model = agendaViewModel(::AppViewModel)
+    val updates: AppUpdatesViewModel = viewModel()
+    val updateState by updates.state.collectAsStateWithLifecycle()
     val state by model.uiState.collectAsStateWithLifecycle()
     val moodleState by moodle.state.collectAsStateWithLifecycle()
     val signedAccount by moodle.agenda.collectAsStateWithLifecycle()
     val importedCourses by remember { derivedStateOf { MoodleCatalog.load(signedAccount.moodleCache)?.selectedCourses.orEmpty() } }
     LifecycleResumeEffect(signedAccount.session?.institutionalId) {
         moodle.syncIfStale()
+        onPauseOrDispose { }
+    }
+    LifecycleResumeEffect(updates) {
+        updates.check()
         onPauseOrDispose { }
     }
     AulaClaraTheme(state.theme) {
@@ -155,8 +161,8 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
                     val vm = agendaViewModel(::SettingsViewModel)
                     val screenState by vm.uiState.collectAsStateWithLifecycle()
                     val action by vm.action.collectAsStateWithLifecycle()
-                    SettingsScreen(screenState, vm::setTheme, vm::setReminders, vm::setOrder, moodle::signOut,
-                        onMoodle = { nav.navigate("moodle") })
+                    SettingsScreen(screenState, updateState, vm::setTheme, vm::setReminders, vm::setOrder, moodle::signOut,
+                        onMoodle = { nav.navigate("moodle") }, onCheckUpdate = { updates.check(manual = true) })
                     HandleAction(action, vm::acknowledge) { result ->
                         if (result is ScreenAction.Message) notify(result.text)
                     }
@@ -181,6 +187,9 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
             // of a scrolled form or detail screen on compact phones.
             SnackbarHost(snackbars, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
             }
+        }
+        if (!moodleState.signingIn && route != null && route != "splash") {
+            updateState.available?.let { AppUpdateDialog(it, updates::dismiss) }
         }
     }
 }

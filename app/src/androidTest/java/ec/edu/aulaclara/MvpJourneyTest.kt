@@ -1,10 +1,14 @@
 package ec.edu.aulaclara
 
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Base64
 import android.os.Build
+import android.os.PatternMatcher
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -57,6 +61,10 @@ class MvpJourneyTest {
     @Test fun moodleAccountCanSeeAllPendingTasks() {
         assertTrue("Configure the local fixture URL before running this test.",
             BuildConfig.AULA_CLARA_API_URL == "http://10.0.2.2:8000")
+        awaitMoodleText("Actualización disponible")
+        ui.onNodeWithText("Aula Clara 10.0.0", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Actualizar").assertIsDisplayed()
+        ui.onNodeWithText("Más tarde").performClick()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val auth = runBlocking { MoodleApi(BuildConfig.AULA_CLARA_API_URL).start() }
         MoodleSessionStore(context).pendingLogin = auth.challenge
@@ -67,6 +75,26 @@ class MvpJourneyTest {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$MOODLE_CALLBACK://token=$callback"))
             .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(context.packageName)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        awaitMoodleText("Hola, Estudiante")
+        ui.onNodeWithText("Actualización disponible").assertDoesNotExist()
+        ui.onNodeWithTag("nav_settings").performClick()
+        awaitMoodleText("Buscar actualizaciones")
+        ui.onNodeWithText("Buscar actualizaciones").performScrollTo().performClick()
+        awaitMoodleText("Actualización disponible")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val download = IntentFilter(Intent.ACTION_VIEW).apply {
+            addDataScheme("https")
+            addDataAuthority("aula-clara-descargas.onrender.com", null)
+            addDataPath("/Aula-Clara-Android.apk", PatternMatcher.PATTERN_LITERAL)
+        }
+        val monitor = instrumentation.addMonitor(download, Instrumentation.ActivityResult(Activity.RESULT_OK, null), true)
+        try {
+            ui.onNodeWithText("Actualizar").performClick()
+            ui.waitUntil(5_000) { monitor.hits == 1 }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+        ui.onNodeWithTag("nav_home").performClick()
         awaitMoodleText("Hola, Estudiante")
         ui.onNodeWithTag("home_moodle").performScrollTo().performClick()
         awaitMoodleText("Elegir materias y tareas")

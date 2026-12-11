@@ -13,6 +13,8 @@ val localProperties = Properties().apply {
 }
 val emulatorApiUrl = "http://10.0.2.2:8000"
 val deployedApiUrl = "https://aula-clara-api.onrender.com"
+val downloadSite = "https://aula-clara-descargas.onrender.com"
+val testUpdateFeed = providers.gradleProperty("AULA_CLARA_TEST_UPDATES").orNull == "true"
 val apiUrl = (providers.gradleProperty("AULA_CLARA_API_URL").orNull
     ?: localProperties.getProperty("AULA_CLARA_API_URL") ?: deployedApiUrl).trimEnd('/')
 if (apiUrl != emulatorApiUrl) {
@@ -30,11 +32,13 @@ android {
         applicationId = "ec.edu.aulaclara"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.7.2"
+        versionCode = 11
+        versionName = "0.7.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val releaseApiUrl = if (apiUrl == emulatorApiUrl) deployedApiUrl else apiUrl
         buildConfigField("String", "AULA_CLARA_API_URL", "\"$releaseApiUrl\"")
+        buildConfigField("String", "AULA_CLARA_DOWNLOAD_SITE", "\"$downloadSite\"")
+        buildConfigField("String", "AULA_CLARA_UPDATE_MANIFEST", "\"$downloadSite/latest-android.json\"")
     }
     buildFeatures {
         compose = true
@@ -43,6 +47,9 @@ android {
     buildTypes {
         debug {
             buildConfigField("String", "AULA_CLARA_API_URL", "\"$apiUrl\"")
+            if (testUpdateFeed) {
+                buildConfigField("String", "AULA_CLARA_UPDATE_MANIFEST", "\"$emulatorApiUrl/latest-android.json\"")
+            }
         }
     }
     compileOptions {

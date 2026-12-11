@@ -110,4 +110,10 @@ def fixture_app(database_url: str, tutor: FixtureTutor | None = None, mobile: Fi
 
 
 def app():
-    return fixture_app(os.environ["DATABASE_URL"])
+    application = fixture_app(os.environ["DATABASE_URL"])
+
+    @application.get("/latest-android.json")
+    def latest_android():
+        return {"versionCode": 2_000_000_000, "versionName": "10.0.0"}
+
+    return application

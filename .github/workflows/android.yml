@@ -48,7 +48,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             curl --fail --silent --show-error http://127.0.0.1:8000/health
-            ./gradlew :app:connectedDebugAndroidTest '-PAULA_CLARA_API_URL=http://10.0.2.2:8000' '-Pandroid.testInstrumentationRunnerArguments.class=ec.edu.aulaclara.MvpJourneyTest#moodleAccountCanSeeAllPendingTasks'
+            ./gradlew :app:connectedDebugAndroidTest '-PAULA_CLARA_API_URL=http://10.0.2.2:8000' '-PAULA_CLARA_TEST_UPDATES=true' '-Pandroid.testInstrumentationRunnerArguments.class=ec.edu.aulaclara.MvpJourneyTest#moodleAccountCanSeeAllPendingTasks'
       - name: Report Android integration test failures
         if: failure()
         run: |
@@ -207,7 +207,7 @@ jobs:
           test -n "$version"
           git config user.name CLOG-U
           git config user.email 223573474+CLOG-U@users.noreply.github.com
-          git add app/build.gradle.kts descargas/index.html descargas/Aula-Clara-Android.apk descargas/flyer-aula-clara.pdf
+          git add app/build.gradle.kts descargas/index.html descargas/Aula-Clara-Android.apk descargas/flyer-aula-clara.pdf descargas/latest-android.json
           git diff --cached --check
           git commit -m "Publicar Aula Clara $version en el QR público [skip ci]"
           gh auth setup-git --hostname github.com

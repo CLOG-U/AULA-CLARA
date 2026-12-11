@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import re
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOWNLOADS = ROOT / "descargas"
 GRADLE = ROOT / "app/build.gradle.kts"
 APK = DOWNLOADS / "Aula-Clara-Android.apk"
+MANIFEST = DOWNLOADS / "latest-android.json"
 ASSEMBLED = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
 SITE = "https://aula-clara-descargas.onrender.com"
 SIGNER = "91967447d1590fa2c236a07245f79342b099048609f91def8b05cd39f3fb6a2b"
@@ -94,11 +96,13 @@ def update_assets(tools: Path) -> None:
         shutil.copyfile(flyer, DOWNLOADS / flyer.name)
     index.write_text(html, encoding="utf-8")
     shutil.copyfile(ASSEMBLED, APK)
+    MANIFEST.write_text(json.dumps({"versionCode": new_code, "versionName": version}) + "\n", encoding="utf-8")
     print(f"Descargas actualizadas a {version}")
 
 
 def verify_public() -> None:
-    _, version = source_version(GRADLE.read_text(encoding="utf-8"))
+    code, version = source_version(GRADLE.read_text(encoding="utf-8"))
+    expected_manifest = {"versionCode": code, "versionName": version}
     expected_apk = hashlib.sha256(APK.read_bytes()).digest()
     expected_flyer = (DOWNLOADS / "flyer-aula-clara.pdf").read_bytes()
     expected_qr = (DOWNLOADS / "qr-aula-clara.png").read_bytes()
@@ -116,13 +120,20 @@ def verify_public() -> None:
                     with urlopen(f"{SITE}/qr-aula-clara.png", timeout=12) as response:
                         qr = response.read()
                     if flyer == expected_flyer and qr == expected_qr:
-                        print(f"Render entrega Aula Clara {version} desde el QR público.")
-                        return
-        except (OSError, HTTPException):
+                        with urlopen(f"{SITE}/{MANIFEST.name}", timeout=12) as response:
+                            manifest = json.load(response)
+                        if manifest == expected_manifest:
+                            with urlopen(f"{SITE}/{APK.name}?v={code}", timeout=20) as response:
+                                update_attachment = "attachment" in response.headers.get("Content-Disposition", "")
+                                update_digest = hashlib.sha256(response.read()).digest()
+                            if update_attachment and update_digest == expected_apk:
+                                print(f"Render entrega Aula Clara {version} desde el QR y el aviso de actualización.")
+                                return
+        except (OSError, HTTPException, ValueError):
             pass
         if attempt < 15:
             time.sleep(10)
-    raise RuntimeError(f"Render todavía no sirve el APK y el flyer de Aula Clara {version}.")
+    raise RuntimeError(f"Render todavía no sirve el APK, el flyer y el aviso de Aula Clara {version}.")
 
 
 def main() -> None:

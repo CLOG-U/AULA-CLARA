@@ -30,6 +30,9 @@ services:
       - path: /Aula-Clara-Android.apk
         name: Content-Disposition
         value: 'attachment; filename="Aula-Clara-Android.apk"'
+      - path: /latest-android.json
+        name: Cache-Control
+        value: no-cache
 
 databases:
   - name: aula-clara-db
