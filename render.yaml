@@ -17,6 +17,17 @@ services:
       - key: MOODLE_TIMEZONE
         value: America/Guayaquil
 
+  - type: web
+    name: aula-clara-descargas
+    runtime: static
+    branch: main
+    buildCommand: "true"
+    staticPublishPath: ./descargas
+    headers:
+      - path: /Aula-Clara-Android.apk
+        name: Content-Disposition
+        value: 'attachment; filename="Aula-Clara-Android.apk"'
+
 databases:
   - name: aula-clara-db
     plan: free

@@ -1,9 +1,29 @@
+from unittest.mock import Mock
+
 from fastapi.testclient import TestClient
 
+from aulaclara import openai_access
 from aulaclara.api import create_app
 from aulaclara.moodle import Moodle
 
 PASSWORD = "integracion-pruebas-01"
+
+
+def test_openai_health_checks_model_once_without_generating(tmp_path, monkeypatch):
+    connection = Mock()
+    connection.getresponse.return_value.status = 200
+    client_factory = Mock(return_value=connection)
+    monkeypatch.setattr(openai_access, "HTTPSConnection", client_factory)
+    app = create_app(f"sqlite:///{tmp_path / 'accounts.db'}", Moodle("https://moodle.example.com", "UTC"),
+                     openai_api_key="test-key")
+    with TestClient(app) as client:
+        for _ in range(2):
+            response = client.get("/health/ai")
+            assert response.json() == {"model": "gpt-6-luna", "status": "available"}
+    client_factory.assert_called_once_with("api.openai.com", timeout=6)
+    connection.request.assert_called_once_with(
+        "GET", "/v1/models/gpt-6-luna", headers={"Authorization": "Bearer test-key", "Accept": "application/json"},
+    )
 
 
 def register(client, email):

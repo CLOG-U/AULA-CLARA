@@ -22,6 +22,13 @@
 - Validar con una actividad de prueba los tipos de archivo, las prórrogas y los casos en que Moodle exige enviar para calificar o aceptar una declaración. Presentar el paso pendiente en Moodle cuando el campus lo requiera.
 - Repetir el recorrido completo en el emulador y, cuando esté disponible, en un teléfono real.
 
+## Comprobar la clave de OpenAI
+
+1. En **Render → aula-clara-api → Environment**, guardar la clave como `AI_API_KEY`. El modelo predeterminado es `gpt-6-luna`. Para elegir otro modelo habilitado en el proyecto, definir `AI_MODEL` en el mismo servicio.
+2. Guardar los cambios y volver a desplegar. El backend consulta el modelo una vez al arrancar, sin generar texto. En `/health/ai`, `available` confirma acceso al modelo, `missing_key` indica que falta la variable e `invalid_key`, `access_denied` o `model_unavailable` indican qué revisar en OpenAI.
+
+La comprobación valida la clave y el acceso antes de incorporar el tutor y aplicar los cupos de generación.
+
 ## Preparar y verificar la parte 1
 
 El Blueprint [render.yaml](../render.yaml) define un servicio web Docker y PostgreSQL en Render. El servicio usa el commit fijado del MCP e instala Chromium en la imagen. El piloto usa el plan gratuito y la instancia ULEAM indicada en el instalador del MCP. Para otra institución se cambia `MOODLE_URL` y, si corresponde, `MOODLE_TIMEZONE` en Render. La base gratuita de Render tiene vencimiento y el servicio web puede suspenderse tras un periodo sin tráfico. Para el piloto se debe usar una cuenta de prueba autorizada por la institución.

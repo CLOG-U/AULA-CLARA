@@ -14,6 +14,7 @@ from sqlalchemy import text
 
 from .accounts import Accounts, metadata
 from .moodle import Moodle, MoodleCredentials, MoodleError, TaskPreview
+from .openai_access import DEFAULT_MODEL, check_model_access
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 
@@ -48,15 +49,16 @@ class RateLimit:
         self.counts[key] = count + 1
 
 
-def create_app(database_url: str, moodle: Moodle) -> FastAPI:
+def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", openai_model: str = DEFAULT_MODEL) -> FastAPI:
     accounts = Accounts(database_url)
     rate_limit = RateLimit()
     password_slots = asyncio.Semaphore(3)
 
     @asynccontextmanager
-    async def lifespan(_app):
+    async def lifespan(app):
         await run_in_threadpool(metadata.create_all, accounts.engine)
         try:
+            app.state.openai_access = await run_in_threadpool(check_model_access, openai_api_key, openai_model)
             yield
         finally:
             await run_in_threadpool(accounts.engine.dispose)
@@ -109,6 +111,10 @@ def create_app(database_url: str, moodle: Moodle) -> FastAPI:
             connection.execute(text("SELECT 1"))
         return {"status": "ok"}
 
+    @app.get("/health/ai")
+    def ai_health():
+        return {"model": openai_model, "status": app.state.openai_access}
+
     @app.post("/v1/auth/register", status_code=201)
     async def register(body: Registration, request: Request) -> AuthSession:
         return await authenticate(request, body, register=True)
@@ -137,4 +143,6 @@ def render_app() -> FastAPI:
     return create_app(
         os.environ["DATABASE_URL"],
         Moodle(os.environ["MOODLE_URL"], os.environ.get("MOODLE_TIMEZONE", "America/Guayaquil")),
+        openai_api_key=os.environ.get("AI_API_KEY", "").strip(),
+        openai_model=os.environ.get("AI_MODEL", "").strip() or DEFAULT_MODEL,
     )
