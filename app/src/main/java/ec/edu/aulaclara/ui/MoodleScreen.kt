@@ -262,10 +262,6 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
         InfoBox("El primer mensaje de una tarea usa un cupo. Puedes seguir trabajando la misma tarea con el tutor.")
         if (tutor.attachments.isNotEmpty() || tutor.moodleUrl != null) AttachmentPanel(tutor, state.busy, vm)
         ReferencePanel(tutor, state.busy || status == null, vm)
-        tutor.document?.let { DocumentPanel(it, state.busy, vm) }
-        SelectionContainer {
-            if (tutor.answer.isNotEmpty() && tutor.answer != tutor.document?.body) Text(tutor.answer)
-        }
         OutlinedTextField(request, { request = it.take(4_000) }, label = { Text("Instrucciones para generar la tarea") },
             enabled = allowed, modifier = Modifier.fillMaxWidth(), maxLines = 6)
         OutlinedButton({ vm.tutorAnswer("orientar", request) }, enabled = allowed) {
@@ -277,6 +273,15 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.notice?.let { InfoBox(it) }
         state.error?.let { InfoBox(it, error = true) }
+        tutor.document?.let { DocumentPanel(it, state.busy, vm) }
+        SelectionContainer {
+            if (tutor.answer.isNotEmpty() && tutor.answer != tutor.document?.body) Text(tutor.answer)
+        }
+    }
+    val document = tutor.document
+    val preview = tutor.pdfPreview
+    if (document != null && preview != null) {
+        TutorPdfPreview(document.fileName, preview, vm::closePdf)
     }
     tutor.deliveryReview?.let { review ->
         AlertDialog(onDismissRequest = vm::closeDeliveryReview,
@@ -323,7 +328,7 @@ private fun DocumentPanel(document: TutorDocument, busy: Boolean, vm: MoodleView
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri != null) vm.savePdf(document, uri, context.contentResolver)
     }
-    var expanded by rememberSaveable(document.id) { mutableStateOf(true) }
+    var expanded by rememberSaveable(document.id) { mutableStateOf(false) }
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val status = when (document.status) {
@@ -331,12 +336,16 @@ private fun DocumentPanel(document: TutorDocument, busy: Boolean, vm: MoodleView
                 "pending", "sending" -> "Envío pendiente de confirmación"
                 else -> "PDF guardado en Aula Clara"
             }
-            CourseDisclosure("Entrega generada", status, expanded, Modifier.fillMaxWidth()) { expanded = !expanded }
-            if (expanded) SelectionContainer { Text(document.body) }
+            Text("Entrega generada", style = MaterialTheme.typography.titleMedium)
+            Text(document.fileName)
+            Text(status, style = MaterialTheme.typography.bodySmall)
             if (document.notice.isNotBlank()) InfoBox(document.notice)
-            OutlinedButton({ save.launch(document.fileName) }, enabled = !busy) { Text("Guardar PDF") }
+            PrimaryButton("Abrir PDF", { vm.openPdf(document) }, enabled = !busy)
+            OutlinedButton({ save.launch(document.fileName) }, enabled = !busy) { Text("Guardar una copia") }
+            TextButton({ expanded = !expanded }) { Text(if (expanded) "Ocultar texto" else "Leer texto de la entrega") }
+            if (expanded) SelectionContainer { Text(document.body) }
             if (document.status != "submitted") {
-                PrimaryButton(if (document.status == "pending" || document.status == "sending") "Revisar envío" else "Preparar envío a Moodle",
+                SecondaryButton(if (document.status == "pending" || document.status == "sending") "Revisar envío" else "Preparar envío a Moodle",
                     { vm.reviewDelivery(document) }, enabled = !busy)
             }
         }

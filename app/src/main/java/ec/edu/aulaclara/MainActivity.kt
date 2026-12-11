@@ -24,7 +24,8 @@ class MainActivity : ComponentActivity() {
         viewModelFactory {
             initializer {
                 val app = application as AulaClaraApplication
-                MoodleViewModel(MoodleApi(BuildConfig.AULA_CLARA_API_URL), MoodleSessionStore(app), app.agendaRepository)
+                MoodleViewModel(MoodleApi(BuildConfig.AULA_CLARA_API_URL), MoodleSessionStore(app), app.agendaRepository,
+                    app.cacheDir)
             }
         }
     }
