@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -124,3 +125,101 @@ jobs:
                   print('EVIDENCE_DATA ' + data[offset:offset+3000])
               print('EVIDENCE_END ' + path.name)
           PY
+  publish-qr:
+    name: Publish signed APK to the QR
+    needs: [verify, moodle-emulator]
+    if: github.repository == 'CLOG-U/AULA-CLARA' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    concurrency:
+      group: aula-clara-public-apk
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the tested revision and signing configuration
+        id: release
+        env:
+          SIGNING_CONFIGURED: ${{ secrets.AULA_CLARA_ANDROID_KEYSTORE != '' }}
+        run: |
+          git fetch origin main
+          if [[ $(git rev-parse origin/main) != "$GITHUB_SHA" ]]; then
+            echo 'Hay un cambio más reciente en main. Este resultado no generará una publicación.' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$SIGNING_CONFIGURED" != true ]]; then
+            echo '::warning::Falta el secreto AULA_CLARA_ANDROID_KEYSTORE para firmar el APK público.'
+            echo 'Publicación pendiente. Configura AULA_CLARA_ANDROID_KEYSTORE con la clave de firma de Aula Clara y vuelve a ejecutar el flujo.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.release.outputs.ready == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        if: steps.release.outputs.ready == 'true'
+        with:
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.release.outputs.ready == 'true'
+        with:
+          cache-read-only: true
+      - name: Prepare Android and PDF dependencies
+        if: steps.release.outputs.ready == 'true'
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0
+          python -m venv "$RUNNER_TEMP/aula-flyer"
+          "$RUNNER_TEMP/aula-flyer/bin/pip" install --disable-pip-version-check 'weasyprint==68.1' 'pypdf==7.3.1'
+      - name: Build and verify the signed APK
+        if: steps.release.outputs.ready == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.AULA_CLARA_ANDROID_KEYSTORE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export ANDROID_USER_HOME
+          ANDROID_USER_HOME=$(mktemp -d "$RUNNER_TEMP/aula-signing.XXXXXXXX")
+          trap 'rm -f -- "$ANDROID_USER_HOME/debug.keystore"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$ANDROID_USER_HOME/debug.keystore"
+          unset KEYSTORE_B64
+          tools_dir="$ANDROID_HOME/build-tools/35.0.0"
+          python scripts/publicar_android.py prepare --tools "$tools_dir"
+          ./gradlew :app:assembleDebug '-PAULA_CLARA_API_URL=https://aula-clara-api.onrender.com'
+          "$RUNNER_TEMP/aula-flyer/bin/python" scripts/publicar_android.py assets --tools "$tools_dir"
+      - name: Publish the version and the download files
+        if: steps.release.outputs.ready == 'true'
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          if [[ $(git rev-parse origin/main) != "$GITHUB_SHA" ]]; then
+            echo 'Hay un cambio más reciente en main. Su ejecución publicará la descarga.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          version=$(sed -nE 's/^[[:space:]]*versionName = "([0-9.]+)"$/\1/p' app/build.gradle.kts)
+          test -n "$version"
+          git config user.name CLOG-U
+          git config user.email 223573474+CLOG-U@users.noreply.github.com
+          git add app/build.gradle.kts descargas/index.html descargas/Aula-Clara-Android.apk descargas/flyer-aula-clara.pdf
+          git diff --cached --check
+          git commit -m "Publicar Aula Clara $version en el QR público [skip ci]"
+          gh auth setup-git --hostname github.com
+          if git push origin HEAD:main; then
+            echo 'published=true' >> "$GITHUB_OUTPUT"
+          else
+            git fetch origin main
+            if [[ $(git rev-parse origin/main) == "$GITHUB_SHA" ]]; then
+              exit 1
+            fi
+            echo 'Se actualizó main durante la publicación. La ejecución más reciente tiene prioridad.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Confirm the QR download on Render
+        if: steps.push.outputs.published == 'true'
+        run: python scripts/publicar_android.py verify-public

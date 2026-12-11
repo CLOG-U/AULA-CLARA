@@ -59,4 +59,8 @@ DATABASE_URL=sqlite:///./aula-clara-emulator.db \
 
 Desde `backend`, `uv run --locked python -m pytest -q` verifica también que el retorno de Moodle solo se use una vez, que las sesiones estén aisladas y que el cuarto trabajo de una misma cuenta se bloquee aunque pertenezca a otra materia.
 
-El APK público del QR se actualiza al sustituir explícitamente `descargas/Aula-Clara-Android.apk`.
+## Publicación del QR
+
+Cada push a `main` que supera las pruebas de Android y Moodle incrementa la versión, genera el APK con la firma original, actualiza el flyer y verifica la descarga en Render. Se conserva el enlace público que ya usa el QR.
+
+Para activar la firma en GitHub Actions, un administrador debe guardar el `debug.keystore` original en el secreto del repositorio `AULA_CLARA_ANDROID_KEYSTORE`, codificado en Base64. Desde una terminal autenticada con permisos para administrar secretos, `base64 -w0 /ruta/al/debug.keystore | gh secret set AULA_CLARA_ANDROID_KEYSTORE --repo CLOG-U/AULA-CLARA` lo guarda sin imprimir el valor. Después se puede ejecutar **Android verification** en `main` desde la pestaña **Actions**.
