@@ -1,6 +1,8 @@
 import asyncio
 from datetime import datetime, timezone
-from html.parser import HTMLParser
+from hashlib import sha256
+from pathlib import PurePosixPath
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunsplit
 
 import httpx
 from mcp import Client
@@ -9,6 +11,9 @@ from mcp.types import CallToolResult
 from pydantic import BaseModel
 
 from .moodle import MoodleError
+from .moodle_documents import (
+    MAX_CONTEXT, MAX_DOWNLOAD_BYTES, READABLE_TYPES, archive_contents, document_text, plain_text,
+)
 
 
 class Identity(BaseModel):
@@ -42,33 +47,14 @@ class Instructions(BaseModel):
     statement: str
 
 
-class TextContent(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
-        self.hidden = False
+class Attachment(BaseModel):
+    id: str
+    name: str
+    url: str
+    size: int | None = None
 
-    def handle_starttag(self, tag, _attrs):
-        if tag in ("script", "style"):
-            self.hidden = True
-        if tag in ("br", "p", "li", "div", "tr"):
-            self.parts.append("\n")
-
-    def handle_endtag(self, tag):
-        if tag in ("script", "style"):
-            self.hidden = False
-        if tag in ("p", "li", "div", "tr"):
-            self.parts.append("\n")
-
-    def handle_data(self, content):
-        if not self.hidden:
-            self.parts.append(content)
-
-
-def plain_text(raw: str) -> str:
-    parser = TextContent()
-    parser.feed(raw[:100_000])
-    return "\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())[:9_000]
+    def metadata(self) -> dict:
+        return self.model_dump(exclude={"url"})
 
 
 def date_from_moodle(value: int | None) -> datetime | None:
@@ -83,6 +69,7 @@ class MoodleMobile:
     def __init__(self, url: str):
         self.url = url.rstrip("/")
         self.limit = asyncio.Semaphore(8)
+        self.document_slots = asyncio.Semaphore(2)
 
     async def request(self, token: str, function: str, **fields):
         try:
@@ -161,16 +148,142 @@ class MoodleMobile:
         return Snapshot(courses=courses, tasks=tasks,
                         incomplete=bool(data.get("warnings")) or any(task.status == "unknown" for task in tasks))
 
-    async def instructions(self, token: str, course_id: int, assignment_id: int) -> Instructions:
+    async def assignment(self, token: str, course_id: int, assignment_id: int) -> dict:
         data = await self.request(token, "mod_assign_get_assignments", **{"courseids[0]": course_id})
         task = next((task for course in data["courses"] if course["id"] == course_id
                      for task in course["assignments"] if task["id"] == assignment_id and task.get("visible", 1)), None)
         if task is None:
             raise MoodleError(404, "La tarea no está disponible en tu cuenta de Moodle.")
-        statement = plain_text(task.get("intro", ""))
-        if not statement:
-            raise MoodleError(422, "Moodle no mostró una consigna de texto para esta tarea.")
-        return Instructions(title=task["name"][:300], statement=statement)
+        return task
+
+    def attachment_url(self, raw_url: str) -> str | None:
+        site = urlsplit(self.url)
+        try:
+            source = urlsplit(raw_url)
+        except ValueError:
+            return None
+        if ((source.scheme, source.netloc) != (site.scheme, site.netloc) or source.fragment
+                or source.scheme != "https"):
+            return None
+        for base in (f"{site.path}/webservice/pluginfile.php", f"{site.path}/pluginfile.php"):
+            if source.path.startswith(base + "/"):
+                file_path = unquote(source.path[len(base):])
+            elif source.path == base:
+                queries = parse_qs(source.query, max_num_fields=20)
+                file_path = queries.get("file", [""])[0]
+            else:
+                continue
+            parts = file_path.split("/")
+            if (len(parts) < 5 or parts[0] != "" or not parts[1].isascii() or not parts[1].isdigit()
+                    or parts[2] != "mod_assign" or parts[3] not in {"intro", "introattachment", "activityattachment"}
+                    or any(not part or part in {".", ".."} or "\\" in part
+                           or any(not char.isprintable() for char in part) for part in parts[1:])):
+                return None
+            path = f"{site.path}/webservice/pluginfile.php"
+            if source.path == base:
+                return urlunsplit((site.scheme, site.netloc, path, urlencode({"file": file_path}), ""))
+            return urlunsplit((site.scheme, site.netloc, path + quote(file_path, safe="/"), "", ""))
+        return None
+
+    def attachments(self, task: dict) -> list[Attachment]:
+        files = {}
+        for area in ("introattachments", "activityattachments", "introfiles"):
+            for row in task.get(area) or []:
+                raw_url = row.get("fileurl")
+                filename = row.get("filename")
+                if not isinstance(raw_url, str) or not isinstance(filename, str):
+                    continue
+                try:
+                    url = self.attachment_url(raw_url)
+                except ValueError:
+                    continue
+                name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+                if not url or not name or not all(char.isprintable() for char in name):
+                    continue
+                identifier = sha256(url.encode()).hexdigest()[:32]
+                size = row.get("filesize")
+                files[identifier] = Attachment(id=identifier, name=name[:240], url=url,
+                                               size=size if type(size) is int and size >= 0 else None)
+        return list(files.values())
+
+    async def assignment_materials(self, token: str, course_id: int, assignment_id: int) -> dict:
+        task = await self.assignment(token, course_id, assignment_id)
+        module = task.get("cmid")
+        return {"attachments": [file.metadata() for file in self.attachments(task)],
+                "moodle_url": f"{self.url}/mod/assign/view.php?id={module}" if type(module) is int and module > 0 else None}
+
+    async def download(self, token: str, attachment: Attachment) -> bytes:
+        if attachment.size is not None and attachment.size > MAX_DOWNLOAD_BYTES:
+            raise MoodleError(413, "El archivo supera 12 MB. Descárgalo desde Moodle.")
+        try:
+            async with self.limit, asyncio.timeout(14), httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+                url = httpx.URL(attachment.url).copy_merge_params({"token": token})
+                async with client.stream("GET", url) as response:
+                    if response.status_code in (401, 403):
+                        raise MoodleError(403, "Moodle no autorizó la descarga de este archivo.")
+                    response.raise_for_status()
+                    data = bytearray()
+                    async for chunk in response.aiter_bytes(chunk_size=65_536):
+                        if len(data) + len(chunk) > MAX_DOWNLOAD_BYTES:
+                            raise MoodleError(413, "El archivo supera 12 MB. Descárgalo desde Moodle.")
+                        data.extend(chunk)
+                    html = response.headers.get("content-type", "").startswith("text/html")
+                    if ((attachment.size is not None and len(data) != attachment.size)
+                            or (html and PurePosixPath(attachment.name).suffix.casefold() not in {".htm", ".html"})):
+                        raise MoodleError(502, "Moodle no devolvió el archivo esperado.")
+                    return bytes(data)
+        except (httpx.HTTPError, TimeoutError):
+            raise MoodleError(502, "Moodle no entregó el archivo solicitado.") from None
+
+    async def assignment_file(self, token: str, course_id: int, assignment_id: int, identifier: str) -> tuple[Attachment, bytes]:
+        task = await self.assignment(token, course_id, assignment_id)
+        attachment = next((file for file in self.attachments(task) if file.id == identifier), None)
+        if attachment is None:
+            raise MoodleError(404, "El archivo no está disponible para esta tarea.")
+        return attachment, await self.download(token, attachment)
+
+    async def archive_preview(self, data: bytes) -> list[dict[str, str]]:
+        async with self.document_slots:
+            return await asyncio.to_thread(archive_contents, data, preview=True)
+
+    async def instructions(self, token: str, course_id: int, assignment_id: int) -> Instructions:
+        task = await self.assignment(token, course_id, assignment_id)
+        description = "\n\n".join(dict.fromkeys(filter(None, (plain_text(task.get("intro") or ""),
+                                                             plain_text(task.get("activity") or "")))))
+        files = self.attachments(task)
+        supported = [file for file in files if PurePosixPath(file.name).suffix.casefold() in READABLE_TYPES | {".zip"}]
+        excerpts = []
+        file_error = None
+        budget = MAX_CONTEXT - min(len(description), MAX_CONTEXT // 2 if supported else MAX_CONTEXT)
+        for file in supported[:3]:
+            if budget <= 0:
+                break
+            try:
+                data = await self.download(token, file)
+                async with self.document_slots:
+                    if file.name.casefold().endswith(".zip"):
+                        contents = await asyncio.to_thread(archive_contents, data)
+                    else:
+                        text = await asyncio.to_thread(document_text, data, file.name)
+                        contents = [{"name": file.name, "excerpt": text}] if text else []
+            except MoodleError as error:
+                file_error = error
+                continue
+            for member in contents:
+                excerpt = f"Archivo {file.name} · {member['name']}\n{member['excerpt']}"
+                excerpts.append(excerpt[:budget])
+                budget -= len(excerpt) + 2
+                if budget <= 0:
+                    break
+        if excerpts:
+            description = "\n\n".join([description[:MAX_CONTEXT // 2], *excerpts]).strip()[:MAX_CONTEXT]
+        if not description:
+            if file_error is not None:
+                raise file_error
+            if files:
+                raise MoodleError(422, "El tutor no encontró texto legible en los archivos de Moodle. Puedes descargarlos desde la tarea.")
+            raise MoodleError(422, "Moodle no mostró una consigna ni archivos para esta tarea.")
+        return Instructions(title=task["name"][:300], statement=description[:MAX_CONTEXT])
 
 
 async def mobile_tool(mobile: MoodleMobile, token: str, name: str, arguments: dict) -> dict:
@@ -193,7 +306,15 @@ async def mobile_tool(mobile: MoodleMobile, token: str, name: str, arguments: di
             data = {"error": error.message, "status": error.status}
         return CallToolResult(content=[], structured_content=data)
 
-    async with Client(server, mode="legacy", read_timeout_seconds=55) as client:
+    @server.tool()
+    async def get_assignment_materials(course_id: int, assignment_id: int) -> CallToolResult:
+        try:
+            data = await mobile.assignment_materials(token, course_id, assignment_id)
+        except MoodleError as error:
+            data = {"error": error.message, "status": error.status}
+        return CallToolResult(content=[], structured_content=data)
+
+    async with Client(server, mode="legacy", read_timeout_seconds=65) as client:
         result = await client.call_tool(name, arguments)
     data = result.structured_content
     if not isinstance(data, dict):

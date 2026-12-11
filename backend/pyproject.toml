@@ -9,6 +9,7 @@ dependencies = [
     "httpx>=0.28,<1",
     "moodle-homework-assignment==0.5.1",
     "psycopg[binary]>=3.2,<4",
+    "pypdf>=7,<8",
     "sqlalchemy>=2.0,<3",
     "uvicorn>=0.40,<1",
 ]

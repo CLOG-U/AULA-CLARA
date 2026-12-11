@@ -1,6 +1,7 @@
 package ec.edu.aulaclara.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
@@ -8,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import ec.edu.aulaclara.data.AgendaRepository
 import ec.edu.aulaclara.data.remote.ApiError
 import ec.edu.aulaclara.data.remote.MoodleApi
+import ec.edu.aulaclara.data.remote.MoodleArchiveEntry
+import ec.edu.aulaclara.data.remote.MoodleAttachment
 import ec.edu.aulaclara.data.remote.MoodleCatalog
 import ec.edu.aulaclara.data.remote.MoodleLogin
 import ec.edu.aulaclara.data.remote.MoodleSessionStore
@@ -21,7 +24,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal data class TutorUi(val task: MoodleTask, val quota: TutorStatus? = null, val answer: String = "")
+internal data class ArchivePreview(val file: MoodleAttachment, val entries: List<MoodleArchiveEntry>)
+
+internal data class TutorUi(
+    val task: MoodleTask,
+    val quota: TutorStatus? = null,
+    val answer: String = "",
+    val attachments: List<MoodleAttachment> = emptyList(),
+    val moodleUrl: String? = null,
+    val preview: ArchivePreview? = null,
+)
 
 internal data class MoodleUiState(
     val signingIn: Boolean = false,
@@ -29,6 +41,7 @@ internal data class MoodleUiState(
     val needsLogin: Boolean = false,
     val tutor: TutorUi? = null,
     val error: String? = null,
+    val notice: String? = null,
 )
 
 internal class MoodleViewModel(
@@ -124,18 +137,47 @@ internal class MoodleViewModel(
 
     fun openTutor(task: MoodleTask) {
         if (state.value.busy) return
-        mutableState.update { it.copy(tutor = TutorUi(task), error = null) }
+        mutableState.update { it.copy(tutor = TutorUi(task), error = null, notice = null) }
         perform { login ->
-            val status = api.tutorStatus(login, task)
+            val details = api.tutorDetails(login, task)
             if (agenda.value.session?.institutionalId != login.profile.id) return@perform
             mutableState.update { current ->
-                if (current.tutor?.task?.id == task.id) current.copy(tutor = TutorUi(task, status, status.lastAnswer))
+                if (current.tutor?.task?.id == task.id) {
+                    current.copy(tutor = TutorUi(task, details.quota, details.quota.lastAnswer, details.attachments, details.moodleUrl))
+                } else current
+            }
+        }
+    }
+
+    fun closeTutor() = mutableState.update { it.copy(tutor = null, error = null, notice = null) }
+
+    fun closePreview() = mutableState.update { it.copy(tutor = it.tutor?.copy(preview = null)) }
+
+    fun openArchive(file: MoodleAttachment) {
+        val task = state.value.tutor?.task ?: return
+        perform { login ->
+            val entries = api.archive(login, task, file)
+            if (agenda.value.session?.institutionalId != login.profile.id) return@perform
+            mutableState.update { current ->
+                val tutor = current.tutor
+                if (tutor?.task?.id == task.id) current.copy(tutor = tutor.copy(preview = ArchivePreview(file, entries)))
                 else current
             }
         }
     }
 
-    fun closeTutor() = mutableState.update { it.copy(tutor = null, error = null) }
+    fun saveAttachment(file: MoodleAttachment, destination: Uri, resolver: ContentResolver) {
+        val task = state.value.tutor?.task ?: return
+        perform { login ->
+            val data = api.download(login, task, file)
+            if (agenda.value.session?.institutionalId != login.profile.id || state.value.tutor?.task?.id != task.id) return@perform
+            withContext(Dispatchers.IO) {
+                val output = resolver.openOutputStream(destination) ?: throw ApiError(422, "No se pudo abrir el destino del archivo.")
+                output.use { it.write(data) }
+            }
+            mutableState.update { it.copy(notice = "Se guardó ${file.name}.") }
+        }
+    }
 
     fun tutorAnswer(mode: String, prompt: String) {
         val task = state.value.tutor?.task ?: return
@@ -145,7 +187,8 @@ internal class MoodleViewModel(
             val catalog = MoodleCatalog.load(agenda.value.moodleCache)
             if (catalog != null) repository.saveMoodleCache(login.profile.id, catalog.withRemaining(status.remaining))
             mutableState.update { current ->
-                if (current.tutor?.task?.id == task.id) current.copy(tutor = TutorUi(task, status, status.answer))
+                val tutor = current.tutor
+                if (tutor?.task?.id == task.id) current.copy(tutor = tutor.copy(quota = status, answer = status.answer))
                 else current
             }
         }
@@ -154,7 +197,7 @@ internal class MoodleViewModel(
     private fun perform(action: suspend (MoodleLogin) -> Unit) {
         if (state.value.busy) return
         val owner = agenda.value.session?.institutionalId
-        mutableState.update { it.copy(busy = true, error = null) }
+        mutableState.update { it.copy(busy = true, error = null, notice = null) }
         viewModelScope.launch {
             try {
                 val login = withContext(Dispatchers.IO) { store.get(owner) }

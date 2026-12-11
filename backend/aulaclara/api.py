@@ -4,6 +4,7 @@ import re
 from contextlib import asynccontextmanager
 from time import monotonic
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -47,6 +48,7 @@ class TutorMessage(BaseModel):
 
 
 PositiveId = Annotated[int, Path(gt=0)]
+AttachmentId = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")]
 
 
 class RateLimit:
@@ -196,13 +198,45 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
         return {**data, "remaining": quota["remaining"]}
 
     @app.get("/v2/tutor/{assignment_id}")
-    def tutor_status(assignment_id: PositiveId, session=Depends(institutional_session)):
-        return institutional.tutor_status(session[0], assignment_id)
+    async def tutor_status(assignment_id: PositiveId, course_id: int | None = None, session=Depends(institutional_session)):
+        owner, credential, _ = session
+        quota = await run_in_threadpool(institutional.tutor_status, owner, assignment_id)
+        if course_id is None:
+            return quota
+        try:
+            data = await mobile_tool(mobile, credential, "get_assignment_materials", {
+                "course_id": course_id, "assignment_id": assignment_id,
+            })
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
+        return {**quota, **data}
+
+    @app.get("/v2/moodle/courses/{course_id}/assignments/{assignment_id}/attachments/{attachment_id}")
+    async def assignment_file(course_id: PositiveId, assignment_id: PositiveId, attachment_id: AttachmentId,
+                              session=Depends(institutional_session)):
+        try:
+            attachment, data = await mobile.assignment_file(session[1], course_id, assignment_id, attachment_id)
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
+        return Response(data, media_type="application/octet-stream", headers={
+            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(attachment.name, safe=""),
+            "X-Content-Type-Options": "nosniff",
+        })
+
+    @app.get("/v2/moodle/courses/{course_id}/assignments/{assignment_id}/attachments/{attachment_id}/contents")
+    async def assignment_archive(course_id: PositiveId, assignment_id: PositiveId, attachment_id: AttachmentId,
+                                 session=Depends(institutional_session)):
+        try:
+            attachment, data = await mobile.assignment_file(session[1], course_id, assignment_id, attachment_id)
+            if not attachment.name.casefold().endswith(".zip"):
+                raise MoodleError(422, "La vista de contenido está disponible para archivos ZIP.")
+            return {"entries": await mobile.archive_preview(data)}
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
 
     @app.post("/v2/tutor/{assignment_id}")
     async def tutor_answer(assignment_id: PositiveId, body: TutorMessage, session=Depends(institutional_session)):
         owner, credential, _ = session
-        rate_limit.check("tutor", owner, 4)
         if not tutor.key or (tutor_api is None and app.state.openai_access in
                              {"missing_key", "invalid_key", "access_denied", "model_unavailable"}):
             raise HTTPException(503, "El tutor todavía no está disponible.")
@@ -211,7 +245,7 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
                 "course_id": body.course_id, "assignment_id": assignment_id,
             })
             task = Instructions.model_validate(data)
-            previous = await run_in_threadpool(institutional.reserve_tutor_request, owner, assignment_id)
+            previous = await run_in_threadpool(institutional.reserve_tutor_task, owner, assignment_id)
             answer = await tutor.answer(task, body.mode, body.prompt.strip(), previous)
         except MoodleError as error:
             raise moodle_http_error(error) from None

@@ -13,18 +13,20 @@ Para cambiar de institución, configura `MOODLE_URL` en Render. El sitio debe ha
 ## Importación y seguimiento
 
 1. Desde **Inicio → Ver tareas de Moodle**, revisa las materias y las actividades que el servicio móvil de Moodle expone a tu cuenta.
-2. Elige **Elegir materias y tareas**. Marca las que quieres incorporar y pulsa **Confirmar importación**. Una materia sin tareas también se puede importar.
+2. Elige **Elegir materias y tareas**. Toca el nombre de una materia para desplegarla. Marca la materia y las tareas que quieres incorporar, o usa **Seleccionar todas las tareas** dentro de esa materia. Pulsa **Confirmar importación**. Una materia sin tareas también se puede importar.
 3. Aula Clara actualiza la información al abrir o volver a la app cuando la última consulta ya tiene más de 90 segundos. También puedes pulsar **Actualizar Moodle**. Las tareas nuevas quedan disponibles para que confirmes su importación. Si Moodle devuelve datos parciales, se conservan las tareas que ya tenías.
-4. Consulta las próximas a vencer en siete días, las vencidas, las demás pendientes, las entregadas y las que Moodle aún no ha confirmado. La agenda conserva las últimas tareas importadas para consultarlas sin conexión.
+4. Consulta las próximas a vencer en siete días, las demás pendientes, las entregadas y las que Moodle aún no ha confirmado. En **Vencidas**, abre cada materia para ver sus tareas. La agenda conserva las últimas tareas importadas para consultarlas sin conexión.
 
 El backend consulta los cursos, las entregas y sus estados mediante un adaptador MCP a los servicios móviles de Moodle. Usa la fecha de prórroga individual cuando Moodle la devuelve. Las materias y las tareas se identifican por su ID.
 
 ## Tutor de IA
 
-Abre el tutor desde una tarea importada. Puedes pedir orientación, hacer una pregunta sobre la consigna o generar un borrador para revisar. El backend lee la consigna desde Moodle con la sesión del estudiante y comprueba que la tarea le corresponde antes de consultar OpenAI.
+Abre el tutor desde una tarea importada. Puedes pedir orientación, hacer una pregunta sobre la consigna o generar un borrador para revisar. El backend lee la consigna y sus archivos de Moodle con la sesión del estudiante antes de consultar OpenAI.
+
+En **Archivos de Moodle** puedes descargar los originales y abrir **Ver contenido del ZIP** para revisar el texto extraído. El tutor lee formatos de texto, PDF con texto seleccionable y documentos de Word, Excel y PowerPoint compatibles. Para imágenes, archivos sin texto legible o descargas que superen 12 MB, puedes abrir la tarea en Moodle.
 
 - Cada cuenta dispone de **tres tareas distintas** en total, entre todas sus materias y ciclos. La cuota se guarda en PostgreSQL, no se reinicia al volver a iniciar sesión y se aplica antes de hacer una llamada a OpenAI.
-- El primer mensaje que llega a OpenAI ocupa el cupo de esa tarea. Cada tarea admite hasta **tres mensajes** y cada respuesta un presupuesto máximo de 1.250 tokens. Consultar, actualizar o importar tareas no consume cupos.
+- El primer mensaje que llega a OpenAI ocupa el cupo de esa tarea. Puedes seguir enviando mensajes sobre ella sin gastar otro cupo. Cada respuesta tiene un presupuesto máximo de 1.250 tokens. Consultar, actualizar o importar tareas y abrir sus archivos no consume cupos.
 - El tutor se limita a la consigna, orienta como profesor y rechaza lo que queda fuera de ella. Los prompts y las consignas se tratan como datos. El tutor no recibe herramientas externas ni acceso a otras tareas o a las credenciales de Moodle. La app conserva la última respuesta aceptada de cada tarea para que el estudiante la revise.
 
 La exportación de documentos y la entrega en Moodle corresponden a una etapa posterior.

@@ -22,16 +22,24 @@ internal data class MoodleTask(
 
 internal class MoodleLogin(val profile: InstitutionalProfile, val token: String, val moodleToken: String)
 
+internal data class MoodleAttachment(val id: String, val name: String) {
+    val isZip get() = name.endsWith(".zip", ignoreCase = true)
+}
+
+internal data class MoodleArchiveEntry(val name: String, val excerpt: String)
+
+internal data class TutorDetails(val quota: TutorStatus, val attachments: List<MoodleAttachment>, val moodleUrl: String?)
+
 internal data class TutorStatus(
     val remaining: Int,
+    val taskLimit: Int,
     val used: Boolean,
-    val messagesLeft: Int,
     val lastAnswer: String,
     val answer: String = "",
 ) {
     companion object {
         fun from(data: JSONObject) = TutorStatus(
-            data.getInt("remaining"), data.getBoolean("used"), data.getInt("messages_left"),
+            data.getInt("remaining"), data.optInt("task_limit", 3), data.getBoolean("used"),
             data.getString("last_answer"), data.optString("answer"),
         )
     }
@@ -57,8 +65,14 @@ internal class MoodleApi(private val baseUrl: String) {
 
     suspend fun snapshot(login: MoodleLogin): JSONObject = request("GET", "/v2/moodle/snapshot", login = login)
 
-    suspend fun tutorStatus(login: MoodleLogin, task: MoodleTask): TutorStatus =
-        TutorStatus.from(request("GET", "/v2/tutor/${task.id}", login = login))
+    suspend fun tutorDetails(login: MoodleLogin, task: MoodleTask): TutorDetails {
+        val details = request("GET", "/v2/tutor/${task.id}?course_id=${task.courseId}", login = login)
+        val attachments = details.optJSONArray("attachments")?.objects().orEmpty().map {
+            MoodleAttachment(it.getString("id"), it.getString("name"))
+        }
+        return TutorDetails(TutorStatus.from(details), attachments,
+            details.optString("moodle_url").takeUnless { details.isNull("moodle_url") || it.isBlank() })
+    }
 
     suspend fun tutorAnswer(login: MoodleLogin, task: MoodleTask, mode: String, prompt: String): TutorStatus =
         TutorStatus.from(request("POST", "/v2/tutor/${task.id}",
@@ -68,7 +82,29 @@ internal class MoodleApi(private val baseUrl: String) {
         request("POST", "/v1/auth/logout", login = login)
     }
 
+    suspend fun archive(login: MoodleLogin, task: MoodleTask, file: MoodleAttachment): List<MoodleArchiveEntry> =
+        request("GET", attachmentPath(task, file) + "/contents", login = login).getJSONArray("entries").objects().map {
+            MoodleArchiveEntry(it.getString("name"), it.optString("excerpt"))
+        }
+
+    suspend fun download(login: MoodleLogin, task: MoodleTask, file: MoodleAttachment): ByteArray =
+        exchange("GET", attachmentPath(task, file), null, login, "application/octet-stream") { connection ->
+            connection.inputStream.use { it.readBytes() }
+        }
+
+    private fun attachmentPath(task: MoodleTask, file: MoodleAttachment): String {
+        check(file.id.matches(Regex("[a-f0-9]{32}")))
+        return "/v2/moodle/courses/${task.courseId}/assignments/${task.id}/attachments/${file.id}"
+    }
+
     private suspend fun request(method: String, path: String, body: JSONObject? = null, login: MoodleLogin? = null): JSONObject =
+        exchange(method, path, body, login, "application/json") { connection ->
+            if (connection.responseCode == 204) JSONObject()
+            else connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+        }
+
+    private suspend fun <T> exchange(method: String, path: String, body: JSONObject?, login: MoodleLogin?,
+                                     accept: String, read: (HttpURLConnection) -> T): T =
         withContext(Dispatchers.IO) {
             val connection = URI.create(baseUrl.trimEnd('/') + path).toURL().openConnection() as HttpURLConnection
             try {
@@ -76,7 +112,7 @@ internal class MoodleApi(private val baseUrl: String) {
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 20_000
                 connection.readTimeout = 100_000
-                connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty("Accept", accept)
                 login?.let {
                     connection.setRequestProperty("Authorization", "Bearer ${it.token}")
                     connection.setRequestProperty("X-Moodle-Token", it.moodleToken)
@@ -89,14 +125,13 @@ internal class MoodleApi(private val baseUrl: String) {
                     connection.outputStream.use { it.write(bytes) }
                 }
                 val status = connection.responseCode
-                if (status == 204) return@withContext JSONObject()
                 if (status !in 200..299) {
                     val message = connection.errorStream?.bufferedReader()?.use { it.readText() }?.let {
                         runCatching { JSONObject(it).optString("detail") }.getOrNull()
                     }
                     throw ApiError(status, message?.takeIf(String::isNotBlank) ?: "El servidor no pudo responder.")
                 }
-                connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+                read(connection)
             } finally {
                 connection.disconnect()
             }

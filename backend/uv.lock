@@ -114,6 +114,7 @@ dependencies = [
     { name = "httpx" },
     { name = "moodle-homework-assignment" },
     { name = "psycopg", extra = ["binary"] },
+    { name = "pypdf" },
     { name = "sqlalchemy" },
     { name = "uvicorn" },
 ]
@@ -131,6 +132,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "moodle-homework-assignment", git = "https://github.com/ElkinDelgado25/Moodle_Homework_assignment.git?rev=ce03046dba5bc1870eaa42b2d923f2c1829422cf" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
+    { name = "pypdf", specifier = ">=7,<8" },
     { name = "sqlalchemy", specifier = ">=2.0,<3" },
     { name = "uvicorn", specifier = ">=0.40,<1" },
 ]

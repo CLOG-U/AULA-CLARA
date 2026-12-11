@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from .accounts import Accounts, accounts, metadata, sessions, token_hash, utc_now
 from .moodle import MoodleError
 from .moodle_mobile import Identity
-from .tutor import REQUESTS_PER_TASK, TASK_LIMIT
+from .tutor import TASK_LIMIT
 
 CALLBACK_SCHEME = "ec.edu.aulaclara.auth"
 MOBILE_SERVICE = "moodle_mobile_app"
@@ -118,20 +118,17 @@ class InstitutionalAccounts:
             task = None if assignment_id is None else connection.execute(select(tutor_tasks).where(
                 tutor_tasks.c.account_id == owner, tutor_tasks.c.assignment_id == assignment_id,
             )).one_or_none()
-        return {"remaining": max(0, TASK_LIMIT - count), "used": task is not None,
-                "messages_left": REQUESTS_PER_TASK - task.requests if task else REQUESTS_PER_TASK,
+        return {"remaining": max(0, TASK_LIMIT - count), "task_limit": TASK_LIMIT, "used": task is not None,
+                "messages_left": 3,  # Older APKs require a positive value to enable their message controls.
                 "last_answer": task.last_answer if task else ""}
 
-    def reserve_tutor_request(self, owner: str, assignment_id: int) -> str:
+    def reserve_tutor_task(self, owner: str, assignment_id: int) -> str:
         with self.accounts.engine.begin() as connection:
             # PostgreSQL locks the account row and SQLite serializes this write.
             connection.execute(update(accounts).where(accounts.c.id == owner).values(id=accounts.c.id))
             condition = (tutor_tasks.c.account_id == owner, tutor_tasks.c.assignment_id == assignment_id)
             task = connection.execute(select(tutor_tasks).where(*condition)).one_or_none()
             if task:
-                if task.requests >= REQUESTS_PER_TASK:
-                    raise MoodleError(409, "Esta tarea ya usó sus mensajes de tutoría.")
-                connection.execute(update(tutor_tasks).where(*condition).values(requests=task.requests + 1))
                 return task.last_answer
             count = connection.execute(select(func.count()).select_from(tutor_tasks).where(
                 tutor_tasks.c.account_id == owner,
