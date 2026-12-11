@@ -129,13 +129,22 @@ h1 span { color: var(--mint); }
 @page { size: A4 landscape; margin: 0; }
 
 @media print {
-    body { min-height: 210mm; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    body { display: block; min-height: 210mm; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
     .flyer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
         width: 297mm;
-        grid-template-columns: 1fr 112mm;
-        gap: 18mm;
+        height: 210mm;
+        gap: 0;
         padding: 16mm 20mm;
     }
+    .intro { width: 137mm; }
     h1 { font-size: 37mm; }
-    .scan { box-shadow: none; break-inside: avoid; }
+    .description { font-size: 6mm; }
+    .download { display: inline-block; width: auto; min-height: 0; padding: 4mm 6mm; font-weight: 700; }
+    .scan { display: block; width: 112mm; flex: 0 0 112mm; padding: 9mm; box-shadow: none; break-inside: avoid; }
+    .scan h2 { font-size: 7.8mm; text-align: center; margin: 0 0 5mm; }
+    .scan img { width: 94mm; margin: 0 auto; }
+    .scan p { margin: 4mm auto 0; }
 }
