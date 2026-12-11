@@ -96,6 +96,7 @@ class MvpJourneyTest {
         awaitMoodleText("Formatos F5, F6.zip")
         ui.onNodeWithText("Ver contenido del ZIP").performScrollTo().performClick()
         awaitMoodleText("Explica el ciclo del agua y completa el formato de observaciones.")
+        ui.onNodeWithText("Guardar archivo extraído").assertExists()
         ui.onNodeWithText("Cerrar contenido").performScrollTo().performClick()
         ui.onNodeWithText("Generar borrador").performScrollTo().performClick()
         awaitMoodleText("Borrador de prueba sobre el ciclo del agua.")

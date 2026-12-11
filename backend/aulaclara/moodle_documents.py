@@ -2,6 +2,7 @@ import io
 import stat
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
+from hashlib import sha256
 from pathlib import PurePosixPath
 from zipfile import BadZipFile, ZipFile, ZipInfo
 from zlib import error as ZlibError
@@ -174,8 +175,26 @@ def archive_contents(data: bytes, *, preview: bool = False) -> list[dict[str, st
                     except UNREADABLE:
                         pass
                 if preview or excerpt:
-                    contents.append({"name": name, "excerpt": excerpt})
+                    member = {"name": name, "excerpt": excerpt}
+                    if preview and entry.file_size <= MAX_DOCUMENT_BYTES and not (entry.flag_bits & 1):
+                        member["id"] = archive_entry_id(name, entry)
+                    contents.append(member)
                     remaining -= len(excerpt) + len(name) + 8
             return contents
     except UNREADABLE:
         raise MoodleError(422, "No se pudo leer el ZIP en el tutor. Puedes descargarlo desde la tarea.") from None
+
+
+def archive_entry_id(name: str, entry: ZipInfo) -> str:
+    return sha256(f"{entry.header_offset}:{entry.CRC}:{name}".encode()).hexdigest()[:32]
+
+
+def extract_archive_entry(data: bytes, identifier: str) -> tuple[str, bytes]:
+    try:
+        with open_package(data) as archive:
+            for name, entry in safe_members(archive):
+                if archive_entry_id(name, entry) == identifier:
+                    return PurePosixPath(name).name, read_member(archive, entry)
+    except UNREADABLE:
+        raise MoodleError(422, "No se pudo extraer este archivo. Puedes descargar el ZIP original.") from None
+    raise MoodleError(404, "El archivo extraído ya no está disponible. Vuelve a abrir el ZIP.")

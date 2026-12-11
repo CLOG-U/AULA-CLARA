@@ -51,6 +51,13 @@ PositiveId = Annotated[int, Path(gt=0)]
 AttachmentId = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")]
 
 
+def attachment_response(name: str, data: bytes) -> Response:
+    return Response(data, media_type="application/octet-stream", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe=""),
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
 class RateLimit:
     def __init__(self):
         self.window = 0
@@ -218,10 +225,7 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
             attachment, data = await mobile.assignment_file(session[1], course_id, assignment_id, attachment_id)
         except MoodleError as error:
             raise moodle_http_error(error) from None
-        return Response(data, media_type="application/octet-stream", headers={
-            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(attachment.name, safe=""),
-            "X-Content-Type-Options": "nosniff",
-        })
+        return attachment_response(attachment.name, data)
 
     @app.get("/v2/moodle/courses/{course_id}/assignments/{assignment_id}/attachments/{attachment_id}/contents")
     async def assignment_archive(course_id: PositiveId, assignment_id: PositiveId, attachment_id: AttachmentId,
@@ -233,6 +237,18 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
             return {"entries": await mobile.archive_preview(data)}
         except MoodleError as error:
             raise moodle_http_error(error) from None
+
+    @app.get("/v2/moodle/courses/{course_id}/assignments/{assignment_id}/attachments/{attachment_id}/contents/{entry_id}")
+    async def assignment_archive_entry(course_id: PositiveId, assignment_id: PositiveId, attachment_id: AttachmentId,
+                                       entry_id: AttachmentId, session=Depends(institutional_session)):
+        try:
+            attachment, data = await mobile.assignment_file(session[1], course_id, assignment_id, attachment_id)
+            if not attachment.name.casefold().endswith(".zip"):
+                raise MoodleError(422, "Solo se pueden extraer archivos de un ZIP de Moodle.")
+            name, contents = await mobile.archive_entry(data, entry_id)
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
+        return attachment_response(name, contents)
 
     @app.post("/v2/tutor/{assignment_id}")
     async def tutor_answer(assignment_id: PositiveId, body: TutorMessage, session=Depends(institutional_session)):

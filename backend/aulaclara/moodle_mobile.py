@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from .moodle import MoodleError
 from .moodle_documents import (
-    MAX_CONTEXT, MAX_DOWNLOAD_BYTES, READABLE_TYPES, archive_contents, document_text, plain_text,
+    MAX_CONTEXT, MAX_DOWNLOAD_BYTES, READABLE_TYPES, archive_contents, document_text, extract_archive_entry, plain_text,
 )
 
 
@@ -245,6 +245,10 @@ class MoodleMobile:
     async def archive_preview(self, data: bytes) -> list[dict[str, str]]:
         async with self.document_slots:
             return await asyncio.to_thread(archive_contents, data, preview=True)
+
+    async def archive_entry(self, data: bytes, identifier: str) -> tuple[str, bytes]:
+        async with self.document_slots:
+            return await asyncio.to_thread(extract_archive_entry, data, identifier)
 
     async def instructions(self, token: str, course_id: int, assignment_id: int) -> Instructions:
         task = await self.assignment(token, course_id, assignment_id)

@@ -166,16 +166,16 @@ internal class MoodleViewModel(
         }
     }
 
-    fun saveAttachment(file: MoodleAttachment, destination: Uri, resolver: ContentResolver) {
+    fun saveAttachment(file: MoodleAttachment, entry: MoodleArchiveEntry?, destination: Uri, resolver: ContentResolver) {
         val task = state.value.tutor?.task ?: return
         perform { login ->
-            val data = api.download(login, task, file)
+            val data = api.download(login, task, file, entry?.id)
             if (agenda.value.session?.institutionalId != login.profile.id || state.value.tutor?.task?.id != task.id) return@perform
             withContext(Dispatchers.IO) {
                 val output = resolver.openOutputStream(destination) ?: throw ApiError(422, "No se pudo abrir el destino del archivo.")
                 output.use { it.write(data) }
             }
-            mutableState.update { it.copy(notice = "Se guardó ${file.name}.") }
+            mutableState.update { it.copy(notice = "Se guardó ${entry?.fileName ?: file.name}.") }
         }
     }
 

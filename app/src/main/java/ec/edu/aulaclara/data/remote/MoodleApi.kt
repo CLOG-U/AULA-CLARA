@@ -26,7 +26,9 @@ internal data class MoodleAttachment(val id: String, val name: String) {
     val isZip get() = name.endsWith(".zip", ignoreCase = true)
 }
 
-internal data class MoodleArchiveEntry(val name: String, val excerpt: String)
+internal data class MoodleArchiveEntry(val name: String, val excerpt: String, val id: String?) {
+    val fileName get() = name.substringAfterLast('/')
+}
 
 internal data class TutorDetails(val quota: TutorStatus, val attachments: List<MoodleAttachment>, val moodleUrl: String?)
 
@@ -84,16 +86,22 @@ internal class MoodleApi(private val baseUrl: String) {
 
     suspend fun archive(login: MoodleLogin, task: MoodleTask, file: MoodleAttachment): List<MoodleArchiveEntry> =
         request("GET", attachmentPath(task, file) + "/contents", login = login).getJSONArray("entries").objects().map {
-            MoodleArchiveEntry(it.getString("name"), it.optString("excerpt"))
+            MoodleArchiveEntry(it.getString("name"), it.optString("excerpt"), it.optString("id").ifBlank { null })
         }
 
-    suspend fun download(login: MoodleLogin, task: MoodleTask, file: MoodleAttachment): ByteArray =
-        exchange("GET", attachmentPath(task, file), null, login, "application/octet-stream") { connection ->
+    suspend fun download(login: MoodleLogin, task: MoodleTask, file: MoodleAttachment, entryId: String?): ByteArray {
+        val path = attachmentPath(task, file)
+        val downloadPath = if (entryId == null) path else {
+            check(entryId.matches(attachmentIdPattern))
+            "$path/contents/$entryId"
+        }
+        return exchange("GET", downloadPath, null, login, "application/octet-stream") { connection ->
             connection.inputStream.use { it.readBytes() }
         }
+    }
 
     private fun attachmentPath(task: MoodleTask, file: MoodleAttachment): String {
-        check(file.id.matches(Regex("[a-f0-9]{32}")))
+        check(file.id.matches(attachmentIdPattern))
         return "/v2/moodle/courses/${task.courseId}/assignments/${task.id}/attachments/${file.id}"
     }
 
@@ -183,3 +191,4 @@ internal class MoodleCatalog private constructor(private val data: JSONObject) {
 
 private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 private fun JSONArray?.ids(): Set<Long> = if (this == null) emptySet() else List(length()) { getLong(it) }.toSet()
+private val attachmentIdPattern = Regex("[a-f0-9]{32}")

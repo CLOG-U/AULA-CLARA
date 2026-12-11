@@ -23,7 +23,7 @@ El backend consulta los cursos, las entregas y sus estados mediante un adaptador
 
 Abre el tutor desde una tarea importada. Puedes pedir orientación, hacer una pregunta sobre la consigna o generar un borrador para revisar. El backend lee la consigna y sus archivos de Moodle con la sesión del estudiante antes de consultar OpenAI.
 
-En **Archivos de Moodle** puedes descargar los originales y abrir **Ver contenido del ZIP** para revisar el texto extraído. El tutor lee formatos de texto, PDF con texto seleccionable y documentos de Word, Excel y PowerPoint compatibles. Para imágenes, archivos sin texto legible o descargas que superen 12 MB, puedes abrir la tarea en Moodle.
+En **Archivos de Moodle** puedes descargar el original o abrir **Ver contenido del ZIP** para revisar el texto y guardar archivos individuales. El tutor lee formatos de texto, PDF con texto seleccionable y documentos de Word, Excel y PowerPoint compatibles. Para imágenes, archivos sin texto legible o descargas que superen 12 MB, puedes abrir la tarea en Moodle.
 
 - Cada cuenta dispone de **tres tareas distintas** en total, entre todas sus materias y ciclos. La cuota se guarda en PostgreSQL, no se reinicia al volver a iniciar sesión y se aplica antes de hacer una llamada a OpenAI.
 - El primer mensaje que llega a OpenAI ocupa el cupo de esa tarea. Puedes seguir enviando mensajes sobre ella sin gastar otro cupo. Cada respuesta tiene un presupuesto máximo de 1.250 tokens. Consultar, actualizar o importar tareas y abrir sus archivos no consume cupos.

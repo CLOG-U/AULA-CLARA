@@ -27,7 +27,9 @@ def test_archive_reads_word_and_spreadsheet_templates_and_skips_unsafe_paths():
     })
     data = package({"F5.docx": word, "F6.xlsx": spreadsheet, "foto.png": b"example",
                     "../escape.txt": "outside", "C:/escape.txt": "outside"})
-    assert archive_contents(data, preview=True) == [
+    result = archive_contents(data, preview=True)
+    assert all(len(entry["id"]) == 32 for entry in result)
+    assert [{"name": entry["name"], "excerpt": entry["excerpt"]} for entry in result] == [
         {"name": "F5.docx", "excerpt": "Completa el formato F5"},
         {"name": "F6.xlsx", "excerpt": "Resultados F6 · 25"},
         {"name": "foto.png", "excerpt": ""},

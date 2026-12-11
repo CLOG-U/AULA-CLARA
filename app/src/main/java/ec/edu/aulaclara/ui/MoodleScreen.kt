@@ -278,10 +278,15 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
 private fun AttachmentPanel(tutor: TutorUi, busy: Boolean, vm: MoodleViewModel) {
     val context = LocalContext.current
     var pendingDownload by rememberSaveable(tutor.task.id) { mutableStateOf<String?>(null) }
+    var pendingEntry by rememberSaveable(tutor.task.id) { mutableStateOf<String?>(null) }
     val document = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val file = tutor.attachments.find { it.id == pendingDownload }
+        val entry = tutor.preview?.entries?.find { pendingEntry != null && it.id == pendingEntry }
+        if (uri != null && file != null && (pendingEntry == null || entry != null)) {
+            vm.saveAttachment(file, entry, uri, context.contentResolver)
+        }
         pendingDownload = null
-        if (uri != null && file != null) vm.saveAttachment(file, uri, context.contentResolver)
+        pendingEntry = null
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Archivos de Moodle", style = MaterialTheme.typography.titleMedium)
@@ -289,7 +294,7 @@ private fun AttachmentPanel(tutor: TutorUi, busy: Boolean, vm: MoodleViewModel) 
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(file.name, style = MaterialTheme.typography.titleSmall)
-                    TextButton({ pendingDownload = file.id; document.launch(file.name) }, enabled = !busy) {
+                    TextButton({ pendingDownload = file.id; pendingEntry = null; document.launch(file.name) }, enabled = !busy) {
                         Text(if (file.isZip) "Descargar ZIP" else "Descargar archivo")
                     }
                     if (file.isZip) TextButton({ vm.openArchive(file) }, enabled = !busy) { Text("Ver contenido del ZIP") }
@@ -318,6 +323,11 @@ private fun AttachmentPanel(tutor: TutorUi, busy: Boolean, vm: MoodleViewModel) 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(entry.name, style = MaterialTheme.typography.titleSmall)
                             if (entry.excerpt.isNotBlank()) SelectionContainer { Text(entry.excerpt) }
+                            if (entry.id != null) TextButton({
+                                pendingDownload = preview.file.id
+                                pendingEntry = entry.id
+                                document.launch(entry.fileName)
+                            }, enabled = !busy) { Text("Guardar archivo extraído") }
                         }
                     }
                 }

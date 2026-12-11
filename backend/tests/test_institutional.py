@@ -91,7 +91,12 @@ def test_zip_is_available_only_through_the_authorized_assignment_without_spendin
         assert client.get(path.replace("assignments/1/", "assignments/2/"), headers=headers).status_code == 404
         visible = client.get(path + "/contents", headers=headers)
         assert visible.status_code == 200
-        assert "ciclo del agua" in visible.json()["entries"][0]["excerpt"]
+        entry = visible.json()["entries"][0]
+        assert "ciclo del agua" in entry["excerpt"]
+        extracted = client.get(path + "/contents/" + entry["id"], headers=headers)
+        assert extracted.status_code == 200
+        assert extracted.text == entry["excerpt"]
+        assert "consigna.txt" in extracted.headers["content-disposition"]
         assert client.get("/v2/tutor/1", headers=headers).json()["remaining"] == 3
 
 
