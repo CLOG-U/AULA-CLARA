@@ -10,12 +10,19 @@ import ec.edu.aulaclara.data.Delivery
 import ec.edu.aulaclara.data.DeliveryFilter
 import ec.edu.aulaclara.data.DeliveryOrder
 import ec.edu.aulaclara.data.Preferences
+import ec.edu.aulaclara.data.Priority
 import ec.edu.aulaclara.data.Session
 import ec.edu.aulaclara.data.Subject
+import ec.edu.aulaclara.data.normalizedName
+import ec.edu.aulaclara.data.remote.ImportedMoodleCourse
+import ec.edu.aulaclara.data.remote.MoodleCatalog
+import ec.edu.aulaclara.data.remote.MoodleCourse
+import ec.edu.aulaclara.data.remote.MoodleTask
 import ec.edu.aulaclara.data.visibleDeliveries
 import ec.edu.aulaclara.data.weeklyPending
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +49,19 @@ private fun Agenda.item(delivery: Delivery) = DeliveryItem(
     delivery, subjects.find { it.id == delivery.subjectId }, types.find { it.id == delivery.typeId },
 )
 
+internal sealed class AgendaEntry(val title: String, val due: LocalDateTime?, val priority: Priority?) {
+    class Manual(val item: DeliveryItem) : AgendaEntry(item.delivery.title, item.delivery.due, item.delivery.priority)
+    class Imported(val task: MoodleTask, val course: MoodleCourse) : AgendaEntry(
+        task.title, task.due?.atZoneSameInstant(ZoneId.systemDefault())?.toLocalDateTime(), null,
+    )
+}
+
+private val byDue = compareBy(nullsLast(), AgendaEntry::due)
+private fun Agenda.importedCourses() = MoodleCatalog.load(moodleCache)?.selectedCourses.orEmpty()
+private fun List<ImportedMoodleCourse>.entries() = flatMap { selection ->
+    selection.tasks.map { AgendaEntry.Imported(it, selection.course) }
+}
+
 @Immutable
 internal data class HomeUiState(
     val name: String,
@@ -49,18 +69,25 @@ internal data class HomeUiState(
     val empty: Boolean,
     val weeklyPending: Int,
     val overdue: Int,
-    val upcoming: List<DeliveryItem>,
+    val upcoming: List<AgendaEntry>,
+    val importedCourses: List<ImportedMoodleCourse>,
 )
 
 internal class HomeViewModel(repository: AgendaRepository) : ViewModel() {
     private fun state(agenda: Agenda): HomeUiState {
         val now = LocalDateTime.now()
         val today = now.toLocalDate()
-        val pending = agenda.deliveries.filterNot { it.completed }.sortedBy { it.due }
+        val courses = agenda.importedCourses()
+        val imported = courses.entries()
+        val moodlePending = imported.filter { it.task.pending }
+        val pending = agenda.deliveries.filterNot { it.completed }.map { AgendaEntry.Manual(agenda.item(it)) } + moodlePending
+        val monday = today.minusDays(today.dayOfWeek.ordinal.toLong())
+        val nextMonday = monday.plusWeeks(1)
+        val moodleThisWeek = moodlePending.count { it.due?.toLocalDate()?.let { date -> date >= monday && date < nextMonday } == true }
         return HomeUiState(
-            agenda.session?.name.orEmpty().substringBefore(' '), today, agenda.deliveries.isEmpty(),
-            weeklyPending(agenda.deliveries, today), pending.count { it.due.isBefore(now) },
-            pending.take(2).map(agenda::item),
+            agenda.session?.name.orEmpty().substringBefore(' '), today, agenda.deliveries.isEmpty() && imported.isEmpty(),
+            weeklyPending(agenda.deliveries, today) + moodleThisWeek, pending.count { it.due?.isBefore(now) == true },
+            pending.filter { it.due?.isBefore(now) != true }.sortedWith(byDue).take(2), courses,
         )
     }
 
@@ -72,35 +99,61 @@ internal class HomeViewModel(repository: AgendaRepository) : ViewModel() {
 internal data class DeliveryFilters(
     val query: String = "",
     val status: DeliveryFilter = DeliveryFilter.PENDING,
-    val subjectId: Long? = null,
+    val subjectKey: String? = null,
 )
+
+internal data class AgendaSubject(val id: Long, val name: String, val moodle: Boolean) {
+    val key get() = "${if (moodle) "moodle" else "local"}/$id"
+    val label get() = if (moodle) "$name · Moodle" else name
+}
 
 @Immutable
 internal data class DeliveryListUiState(
     val filters: DeliveryFilters,
-    val subjects: List<Subject>,
+    val subjects: List<AgendaSubject>,
     val order: DeliveryOrder,
     val empty: Boolean,
-    val visible: List<DeliveryItem>,
+    val visible: List<AgendaEntry>,
 )
 
 internal class DeliveryListViewModel(repository: AgendaRepository) : ViewModel() {
     private val filters = MutableStateFlow(DeliveryFilters())
 
     private fun state(agenda: Agenda, selected: DeliveryFilters): DeliveryListUiState {
-        val criteria = selected.copy(subjectId = selected.subjectId?.takeIf { id -> agenda.subjects.any { it.id == id } })
+        val courses = agenda.importedCourses()
+        val subjects = agenda.subjects.map { AgendaSubject(it.id, it.name, moodle = false) } +
+            courses.map { AgendaSubject(it.course.id, it.course.name, moodle = true) }
+        val subject = subjects.find { it.key == selected.subjectKey }
+        val criteria = selected.copy(subjectKey = subject?.key)
         val order = agenda.preferences.order
-        val visible = visibleDeliveries(
-            agenda.deliveries, agenda.subjects, agenda.types, criteria.query, criteria.status, criteria.subjectId, order,
-        )
-        return DeliveryListUiState(criteria, agenda.subjects, order, agenda.deliveries.isEmpty(), visible.map(agenda::item))
+        val manual = if (subject?.moodle == true) emptyList() else visibleDeliveries(
+            agenda.deliveries, agenda.subjects, agenda.types, criteria.query, criteria.status, subject?.id, order,
+        ).map { AgendaEntry.Manual(agenda.item(it)) }
+        val imported = courses.entries()
+        val needle = normalizedName(criteria.query)
+        val moodle = imported.filter { entry ->
+            val matchesStatus = when (criteria.status) {
+                DeliveryFilter.ALL -> true
+                DeliveryFilter.PENDING -> entry.task.pending || entry.task.status == "unknown"
+                DeliveryFilter.COMPLETED -> entry.task.status == "submitted"
+            }
+            matchesStatus && (subject == null || (subject.moodle && subject.id == entry.course.id)) &&
+                normalizedName("${entry.title} ${entry.course.name} Moodle").contains(needle)
+        }
+        val visible = manual + moodle
+        val sorted = when (order) {
+            DeliveryOrder.DATE -> visible.sortedWith(byDue)
+            DeliveryOrder.PRIORITY -> visible.sortedWith(compareByDescending<AgendaEntry> { it.priority?.ordinal ?: -1 }.then(byDue))
+            DeliveryOrder.TITLE -> visible.sortedBy { normalizedName(it.title) }
+        }
+        return DeliveryListUiState(criteria, subjects, order, agenda.deliveries.isEmpty() && imported.isEmpty(), sorted)
     }
 
     val uiState = combine(repository.agenda, filters, ::state)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), state(repository.agenda.value, filters.value))
 
     fun setQuery(query: String) = filters.update { it.copy(query = query) }
-    fun applyFilters(status: DeliveryFilter, subjectId: Long?) = filters.update { it.copy(status = status, subjectId = subjectId) }
+    fun applyFilters(status: DeliveryFilter, subjectKey: String?) = filters.update { it.copy(status = status, subjectKey = subjectKey) }
     fun clearFilters() { filters.value = DeliveryFilters(status = DeliveryFilter.ALL) }
 }
 

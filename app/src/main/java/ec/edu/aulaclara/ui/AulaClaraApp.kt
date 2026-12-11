@@ -17,6 +17,7 @@ import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import ec.edu.aulaclara.data.AgendaRepository
 import ec.edu.aulaclara.data.remote.MoodleCatalog
+import ec.edu.aulaclara.data.remote.MoodleTask
 import ec.edu.aulaclara.di.AulaClaraApplication
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -29,6 +30,7 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
     val state by model.uiState.collectAsStateWithLifecycle()
     val moodleState by moodle.state.collectAsStateWithLifecycle()
     val signedAccount by moodle.agenda.collectAsStateWithLifecycle()
+    val importedCourses by remember { derivedStateOf { MoodleCatalog.load(signedAccount.moodleCache)?.selectedCourses.orEmpty() } }
     LifecycleResumeEffect(signedAccount.session?.institutionalId) {
         moodle.syncIfStale()
         onPauseOrDispose { }
@@ -43,9 +45,11 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
             snackbars.currentSnackbarData?.dismiss()
             snackbars.showSnackbar(message)
         }; Unit }
-        val roots = listOf(Destination("home", "Inicio", AulaIcons.Home), Destination("catalog", "Materias", AulaIcons.MenuBook), Destination("settings", "Ajustes", AulaIcons.Settings))
+        val roots = listOf(Destination("home", "Agenda", AulaIcons.Home), Destination("catalog", "Materias", AulaIcons.MenuBook), Destination("settings", "Ajustes", AulaIcons.Settings))
         val back: () -> Unit = { nav.popBackStack(); Unit }
         val newDelivery: () -> Unit = { nav.navigate("delivery/new") }
+        val openMoodleCourse: (Long) -> Unit = { nav.navigate("moodle/course/$it") }
+        val openMoodleTask: (MoodleTask) -> Unit = { nav.navigate("moodle/task/${it.courseId}/${it.id}") }
         fun subjectRoute(id: Long?) = if (id == null) "subject/new" else "subject/edit/$id"
         fun typeRoute(id: Long?) = if (id == null) "type/new" else "type/edit/$id"
         fun replaceStack(destination: String) {
@@ -84,14 +88,13 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
                 composable("home") {
                     val vm = agendaViewModel(::HomeViewModel)
                     val screenState by vm.uiState.collectAsStateWithLifecycle()
-                    val agenda by moodle.agenda.collectAsStateWithLifecycle()
-                    val remote = remember(agenda.moodleCache) { MoodleCatalog.load(agenda.moodleCache) }
                     HomeScreen(
                         screenState, newDelivery,
                         onAll = { nav.navigate("deliveries") },
                         onDetail = { nav.navigate("delivery/$it") },
                         onMoodle = { nav.navigate("moodle") },
-                        moodle = remote,
+                        onCourse = openMoodleCourse,
+                        onMoodleTask = openMoodleTask,
                     )
                 }
                 composable("deliveries") {
@@ -99,7 +102,7 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
                     val screenState by vm.uiState.collectAsStateWithLifecycle()
                     DeliveryListScreen(
                         screenState, back, newDelivery, { nav.navigate("delivery/$it") },
-                        vm::setQuery, vm::applyFilters, vm::clearFilters,
+                        openMoodleTask, vm::setQuery, vm::applyFilters, vm::clearFilters,
                     )
                 }
                 val newSubject = { nav.navigate("subject/new") }
@@ -137,7 +140,8 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
                 composable("catalog") {
                     val vm = agendaViewModel(::CatalogViewModel)
                     val screenState by vm.uiState.collectAsStateWithLifecycle()
-                    CatalogScreen(screenState, vm::selectTypes, { nav.navigate(subjectRoute(it)) }, { nav.navigate(typeRoute(it)) })
+                    CatalogScreen(screenState, importedCourses, vm::selectTypes,
+                        { nav.navigate(subjectRoute(it)) }, { nav.navigate(typeRoute(it)) }, openMoodleCourse)
                 }
                 composable("subject/new") { CatalogEditorRoute(null, false, back, notify) }
                 composable("subject/edit/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
@@ -158,7 +162,19 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
                     }
                 }
                 composable("moodle") {
-                    MoodleRoute(moodle, onInstitutionalLogin, back)
+                    MoodleRoute(moodle, onInstitutionalLogin, back, openMoodleTask)
+                }
+                composable("moodle/course/{courseId}", arguments = listOf(navArgument("courseId") { type = NavType.LongType })) { e ->
+                    val courseId = e.arguments?.getLong("courseId")
+                    MoodleCourseScreen(importedCourses.find { it.course.id == courseId }, back, openMoodleTask)
+                }
+                composable("moodle/task/{courseId}/{taskId}", arguments = listOf(
+                    navArgument("courseId") { type = NavType.LongType }, navArgument("taskId") { type = NavType.LongType },
+                )) { e ->
+                    val courseId = e.arguments?.getLong("courseId")
+                    val taskId = e.arguments?.getLong("taskId")
+                    val task = importedCourses.find { it.course.id == courseId }?.tasks?.find { it.id == taskId }
+                    MoodleTaskRoute(task, moodle, onInstitutionalLogin, back)
                 }
             }
             // Reserve measured space: messages must not intercept the bottom actions

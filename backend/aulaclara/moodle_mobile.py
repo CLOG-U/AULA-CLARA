@@ -16,6 +16,11 @@ from .moodle_documents import (
 )
 
 
+def assignment_description(task: dict) -> str:
+    sections = (plain_text(task.get(field) or "") for field in ("intro", "activity"))
+    return "\n\n".join(dict.fromkeys(filter(None, sections)))
+
+
 class Identity(BaseModel):
     id: int
     name: str
@@ -209,7 +214,8 @@ class MoodleMobile:
     async def assignment_materials(self, token: str, course_id: int, assignment_id: int) -> dict:
         task = await self.assignment(token, course_id, assignment_id)
         module = task.get("cmid")
-        return {"attachments": [file.metadata() for file in self.attachments(task)],
+        return {"description": assignment_description(task)[:MAX_CONTEXT],
+                "attachments": [file.metadata() for file in self.attachments(task)],
                 "moodle_url": f"{self.url}/mod/assign/view.php?id={module}" if type(module) is int and module > 0 else None}
 
     async def download(self, token: str, attachment: Attachment) -> bytes:
@@ -268,8 +274,7 @@ class MoodleMobile:
 
     async def instructions(self, token: str, course_id: int, assignment_id: int, allow_title_only: bool = False) -> Instructions:
         task = await self.assignment(token, course_id, assignment_id)
-        description = "\n\n".join(dict.fromkeys(filter(None, (plain_text(task.get("intro") or ""),
-                                                             plain_text(task.get("activity") or "")))))
+        description = assignment_description(task)
         files = self.attachments(task)
         supported = [file for file in files if PurePosixPath(file.name).suffix.casefold() in READABLE_TYPES | {".zip"}]
         excerpts = []

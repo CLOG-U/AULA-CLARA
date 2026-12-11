@@ -22,7 +22,11 @@ internal data class MoodleTask(
     val title: String,
     val due: OffsetDateTime?,
     val status: String,
-)
+) {
+    val pending get() = status == "pending" || status == "draft" || status == "untracked"
+}
+
+internal data class ImportedMoodleCourse(val course: MoodleCourse, val tasks: List<MoodleTask>)
 
 internal class MoodleLogin(val profile: InstitutionalProfile, val token: String, val moodleToken: String)
 
@@ -54,6 +58,7 @@ internal data class TutorDetails(
     val attachments: List<MoodleAttachment>,
     val moodleUrl: String?,
     val references: List<MoodleReference>,
+    val description: String,
 )
 
 internal data class TutorStatus(
@@ -101,7 +106,7 @@ internal class MoodleApi(private val baseUrl: String) {
         }
         return TutorDetails(TutorStatus.from(details), attachments,
             details.optString("moodle_url").takeUnless { details.isNull("moodle_url") || it.isBlank() },
-            details.optJSONArray("references")?.objects().orEmpty().map(MoodleReference::from))
+            details.optJSONArray("references")?.objects().orEmpty().map(MoodleReference::from), details.optString("description"))
     }
 
     suspend fun tutorAnswer(login: MoodleLogin, task: MoodleTask, mode: String, prompt: String): TutorStatus =
@@ -239,12 +244,24 @@ internal class MoodleCatalog private constructor(private val data: JSONObject) {
     val remaining = data.optInt("remaining", 3)
     val importedCourses = data.optJSONArray("imported_courses").ids()
     val importedTasks = data.optJSONArray("imported_tasks").ids()
+    val selectedCourses by lazy {
+        val tasksByCourse = tasks.filter { it.id in importedTasks }.groupBy { it.courseId }
+        courses.filter { it.id in importedCourses }.map { ImportedMoodleCourse(it, tasksByCourse[it.id].orEmpty()) }
+    }
 
     fun updatedSelection(courses: Set<Long>, tasks: Set<Long>): String =
         JSONObject(data.toString()).put("imported_courses", JSONArray(courses.toList()))
             .put("imported_tasks", JSONArray(tasks.toList())).toString()
 
     fun withRemaining(value: Int): String = JSONObject(data.toString()).put("remaining", value).toString()
+
+    fun withSubmittedTask(task: MoodleTask): String {
+        val updated = JSONObject(data.toString())
+        updated.getJSONArray("tasks").objects().find {
+            it.getLong("id") == task.id && it.getLong("course_id") == task.courseId
+        }?.put("status", "submitted")
+        return updated.toString()
+    }
 
     companion object {
         fun load(value: String?): MoodleCatalog? = value?.let { MoodleCatalog(JSONObject(it)) }

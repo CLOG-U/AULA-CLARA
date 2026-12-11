@@ -43,6 +43,7 @@ internal data class TutorUi(
     val answer: String = "",
     val attachments: List<MoodleAttachment> = emptyList(),
     val moodleUrl: String? = null,
+    val description: String = "",
     val preview: ArchivePreview? = null,
     val references: List<MoodleReference> = emptyList(),
     val document: TutorDocument? = null,
@@ -135,8 +136,8 @@ internal class MoodleViewModel(
     }
 
     fun sync() = perform { login ->
-        val previous = MoodleCatalog.load(agenda.value.moodleCache)
         val snapshot = api.snapshot(login)
+        val previous = MoodleCatalog.load(agenda.value.moodleCache)
         if (repository.saveMoodleCache(login.profile.id, MoodleCatalog.refresh(snapshot, previous))) {
             lastSyncOwner = login.profile.id
             lastSyncAt = SystemClock.elapsedRealtime()
@@ -160,7 +161,8 @@ internal class MoodleViewModel(
             mutableState.update { current ->
                 if (current.tutor?.task?.id == task.id) {
                     current.copy(tutor = TutorUi(task, details.quota, details.quota.lastAnswer, details.attachments,
-                        details.moodleUrl, references = details.references, document = details.quota.document))
+                        details.moodleUrl, description = details.description, references = details.references,
+                        document = details.quota.document))
                 } else current
             }
         }
@@ -276,6 +278,11 @@ internal class MoodleViewModel(
                 throw error
             }
             updateTutor(login, tutor.task) { current -> current.copy(document = result) }
+            if (result.status == "submitted" && agenda.value.session?.institutionalId == login.profile.id) {
+                MoodleCatalog.load(agenda.value.moodleCache)?.let { catalog ->
+                    repository.saveMoodleCache(login.profile.id, catalog.withSubmittedTask(tutor.task))
+                }
+            }
         }
     }
 

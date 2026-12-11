@@ -14,9 +14,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import ec.edu.aulaclara.data.remote.ImportedMoodleCourse
 
 @Composable
-internal fun CatalogScreen(state: CatalogUiState, onTab: (Boolean) -> Unit, onSubject: (Long?) -> Unit, onType: (Long?) -> Unit) {
+internal fun CatalogScreen(state: CatalogUiState, imported: List<ImportedMoodleCourse>, onTab: (Boolean) -> Unit,
+                           onSubject: (Long?) -> Unit, onType: (Long?) -> Unit, onMoodleCourse: (Long) -> Unit) {
     val typesTab = state.typesTab
     PageColumn {
         PageTitle("Organización", "Todo en su materia y en su lugar.")
@@ -24,22 +26,45 @@ internal fun CatalogScreen(state: CatalogUiState, onTab: (Boolean) -> Unit, onSu
             FilterChip(!typesTab, { onTab(false) }, label = { Text("Materias") }, modifier = Modifier.weight(1f).testTag("subjects_tab"))
             FilterChip(typesTab, { onTab(true) }, label = { Text("Tipos") }, modifier = Modifier.weight(1f).testTag("types_tab"))
         }
-        SectionLabel(if (typesTab) "Tipos de actividad" else "Mis materias")
         if (typesTab) {
+            SectionLabel("Tipos de actividad")
             if (state.rows.isEmpty()) InfoBox("Todavía no tienes tipos de actividad. Crea uno para clasificar tus entregas.")
-            state.rows.forEach { row -> CatalogCard(row.name, row.count, MaterialTheme.colorScheme.primary) { onType(row.id) } }
+            state.rows.forEach { row -> CatalogCard(row.name, deliveryCount(row.count), MaterialTheme.colorScheme.primary) { onType(row.id) } }
             PrimaryButton("Nuevo tipo", { onType(null) }, icon = AulaIcons.Add)
         } else {
-            if (state.rows.isEmpty()) InfoBox("Todavía no tienes materias. Añade la primera para comenzar.")
-            state.rows.forEach { row -> CatalogCard(row.name, row.count, SubjectColors.getOrElse(row.color) { SubjectColors.first() }) { onSubject(row.id) } }
+            ImportedCourseCards(imported, onMoodleCourse)
+            if (state.rows.isNotEmpty() || imported.isEmpty()) SectionLabel("Mis materias")
+            if (state.rows.isEmpty() && imported.isEmpty()) InfoBox("Todavía no tienes materias. Añade la primera para comenzar.")
+            state.rows.forEach { row -> CatalogCard(row.name, deliveryCount(row.count), SubjectColors.getOrElse(row.color) { SubjectColors.first() }) { onSubject(row.id) } }
             PrimaryButton("Nueva materia", { onSubject(null) }, Modifier.testTag("new_subject"), AulaIcons.Add)
         }
     }
 }
 
 @Composable
-private fun CatalogCard(name: String, count: Int, color: Color, onClick: () -> Unit) {
-    OutlinedCard(onClick, Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+internal fun ImportedCourseCards(imported: List<ImportedMoodleCourse>, onClick: (Long) -> Unit) {
+    if (imported.isEmpty()) return
+    SectionLabel("Materias de Moodle")
+    imported.forEach { (course, tasks) ->
+        val summary = when (tasks.size) {
+            0 -> "Sin tareas importadas"
+            1 -> "1 tarea importada"
+            else -> "${tasks.size} tareas importadas"
+        }
+        CatalogCard(course.name, summary, MaterialTheme.colorScheme.primary,
+            Modifier.testTag("agenda_moodle_course_${course.id}")) { onClick(course.id) }
+    }
+}
+
+private fun deliveryCount(count: Int) = when (count) {
+    0 -> "Sin entregas"
+    1 -> "1 entrega"
+    else -> "$count entregas"
+}
+
+@Composable
+private fun CatalogCard(name: String, summary: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    OutlinedCard(onClick, modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Surface(color = color.copy(alpha = 0.12f), shape = MaterialTheme.shapes.small) {
@@ -47,7 +72,7 @@ private fun CatalogCard(name: String, count: Int, color: Color, onClick: () -> U
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(name, style = MaterialTheme.typography.titleMedium)
-                Text(if (count == 0) "Sin entregas" else "$count ${if (count == 1) "entrega" else "entregas"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(AulaIcons.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }

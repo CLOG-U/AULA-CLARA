@@ -11,15 +11,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import ec.edu.aulaclara.data.remote.MoodleCatalog
-import java.time.OffsetDateTime
+import ec.edu.aulaclara.data.remote.MoodleTask
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.time.DayOfWeek
 
 @Composable
 internal fun HomeScreen(state: HomeUiState, onNew: () -> Unit, onAll: () -> Unit, onDetail: (Long) -> Unit,
-                        onMoodle: () -> Unit, moodle: MoodleCatalog?) {
+                        onMoodle: () -> Unit, onCourse: (Long) -> Unit, onMoodleTask: (MoodleTask) -> Unit) {
     val today = state.today
     PageColumn {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -30,13 +29,9 @@ internal fun HomeScreen(state: HomeUiState, onNew: () -> Unit, onAll: () -> Unit
             }
             Spacer(Modifier.width(12.dp)); BrandMark(48)
         }
-        moodle?.takeIf { it.importedTasks.isNotEmpty() }?.let { catalog ->
-            val now = OffsetDateTime.now()
-            val pending = catalog.tasks.filter { it.id in catalog.importedTasks && it.status in setOf("pending", "draft", "untracked") }
-            val upcoming = pending.count { it.due?.let { due -> !due.isBefore(now) && due.isBefore(now.plusDays(7)) } == true }
-            InfoBox("Moodle · ${pending.size} pendientes · $upcoming próximas a vencer")
-        }
-        SecondaryButton("Ver tareas de Moodle", onMoodle, Modifier.testTag("home_moodle"))
+        SecondaryButton(if (state.importedCourses.isEmpty()) "Importar desde Moodle" else "Administrar importación de Moodle",
+            onMoodle, Modifier.testTag("home_moodle"))
+        ImportedCourseCards(state.importedCourses, onCourse)
         if (state.empty) {
             EmptyContent("Todo por organizar", "Añade una entrega con su materia y fecha.\nAquí verás qué hacer a continuación.", "Crear primera entrega", onNew)
         } else {
@@ -63,15 +58,22 @@ internal fun HomeScreen(state: HomeUiState, onNew: () -> Unit, onAll: () -> Unit
                 }
             }
             val overdue = state.overdue
-            if (overdue > 0) InfoBox("Tienes $overdue ${if (overdue == 1) "entrega vencida" else "entregas vencidas"}. Revisa su fecha o márcala como completada.", AulaIcons.Schedule, error = true)
+            if (overdue > 0) InfoBox("Tienes $overdue ${if (overdue == 1) "entrega vencida" else "entregas vencidas"}.", AulaIcons.Schedule, error = true)
             PrimaryButton("Nueva entrega", onNew, Modifier.testTag("new_delivery"), AulaIcons.Add)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Próximas entregas", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onAll) { Text("Ver todas") }
             }
-            if (state.upcoming.isEmpty()) InfoBox("¡Todo al día! Tus entregas están completadas.", AulaIcons.TaskAlt)
-            state.upcoming.forEach { item -> DeliveryCard(item.delivery, item.subject, item.type) { onDetail(item.delivery.id) } }
-            if (state.upcoming.isEmpty()) SecondaryButton("Ver entregas completadas", onAll)
+            if (state.upcoming.isEmpty()) InfoBox("No hay próximas entregas.", AulaIcons.TaskAlt)
+            state.upcoming.forEach { entry -> AgendaEntryCard(entry, onDetail, onMoodleTask) }
         }
+    }
+}
+
+@Composable
+internal fun AgendaEntryCard(entry: AgendaEntry, onDetail: (Long) -> Unit, onMoodleTask: (MoodleTask) -> Unit) {
+    when (entry) {
+        is AgendaEntry.Manual -> with(entry.item) { DeliveryCard(delivery, subject, type) { onDetail(delivery.id) } }
+        is AgendaEntry.Imported -> MoodleTaskCard(entry.task, entry.course.name, onMoodleTask)
     }
 }

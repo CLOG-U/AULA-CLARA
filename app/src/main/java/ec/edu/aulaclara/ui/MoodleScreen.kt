@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ec.edu.aulaclara.data.remote.ImportedMoodleCourse
 import ec.edu.aulaclara.data.remote.MoodleCatalog
 import ec.edu.aulaclara.data.remote.MoodleTask
 import ec.edu.aulaclara.data.remote.TutorDocument
@@ -52,10 +53,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val dueFormat = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Spanish)
-private val actionableStatuses = setOf("pending", "draft", "untracked")
 
 @Composable
-internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () -> Unit) {
+internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () -> Unit, onTask: (MoodleTask) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val agenda by vm.agenda.collectAsStateWithLifecycle()
     val account = agenda.session?.institutionalId
@@ -66,18 +66,7 @@ internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () ->
         if (account != null) vm.syncIfStale()
     }
 
-    val tutor = state.tutor
-    BackHandler(tutor != null || selecting) {
-        when {
-            tutor?.preview != null -> vm.closePreview()
-            tutor != null -> vm.closeTutor()
-            else -> selecting = false
-        }
-    }
-    if (tutor != null) {
-        TutorScreen(tutor, state, vm)
-        return
-    }
+    BackHandler(selecting) { selecting = false }
 
     PageColumn {
         TextButton({ if (selecting) selecting = false else onBack() }) {
@@ -101,16 +90,58 @@ internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () ->
             }
         } else {
             PrimaryButton("Elegir materias y tareas", { selecting = true }, enabled = !state.busy)
-            if (catalog.importedCourses.isEmpty()) {
+            val courses = catalog.selectedCourses
+            if (courses.isEmpty()) {
                 InfoBox("Elige qué materias y tareas aparecerán en tu agenda de Moodle.")
             } else {
                 Text("Materias importadas", style = MaterialTheme.typography.titleMedium)
-                val courses = catalog.courses.filter { it.id in catalog.importedCourses }
-                courses.forEach { Text(it.name) }
-                if (catalog.importedTasks.isEmpty()) InfoBox("Todavía no hay tareas seleccionadas.")
-                val tasks = catalog.tasks.filter { it.id in catalog.importedTasks && it.courseId in catalog.importedCourses }
-                PendingTasks(tasks, courses.associate { it.id to it.name }, state.busy, vm::openTutor)
+                courses.forEach { Text(it.course.name) }
+                val tasks = courses.flatMap { it.tasks }
+                if (tasks.isEmpty()) InfoBox("Todavía no hay tareas seleccionadas.")
+                PendingTasks(tasks, courses.associate { it.course.id to it.course.name }, onTask)
             }
+        }
+    }
+}
+
+@Composable
+internal fun MoodleCourseScreen(selection: ImportedMoodleCourse?, onBack: () -> Unit, onTask: (MoodleTask) -> Unit) {
+    ScreenFrame("Materia de Moodle", onBack) { padding ->
+        PageColumn(Modifier.padding(padding)) {
+            if (selection == null) {
+                InfoBox("Esta materia ya no está en tu agenda.")
+            } else {
+                PageTitle(selection.course.name)
+                if (selection.tasks.isEmpty()) InfoBox("Esta materia todavía no tiene tareas importadas.")
+                PendingTasks(selection.tasks, emptyMap(), onTask)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MoodleTaskRoute(task: MoodleTask?, vm: MoodleViewModel, onLogin: () -> Unit, onBack: () -> Unit) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val tutor = state.tutor?.takeIf { task != null && it.task.id == task.id && it.task.courseId == task.courseId }
+    var leaving by remember { mutableStateOf(false) }
+    LaunchedEffect(task?.id, task?.courseId, state.busy, tutor == null, leaving) {
+        if (task != null && tutor == null && !state.busy && !leaving) vm.openTutor(task)
+    }
+    val close: () -> Unit = {
+        leaving = true
+        vm.closeTutor()
+        onBack()
+    }
+    BackHandler { if (tutor?.preview != null) vm.closePreview() else close() }
+    if (tutor != null) {
+        TutorScreen(tutor, state, vm, close, onLogin)
+    } else {
+        PageColumn {
+            TextButton(close) { Text("Volver a las tareas") }
+            if (task != null) {
+                PageTitle(task.title)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else InfoBox("Esta tarea ya no está en tu agenda.")
         }
     }
 }
@@ -189,28 +220,28 @@ private fun CourseDisclosure(title: String, summary: String, expanded: Boolean, 
 }
 
 @Composable
-private fun PendingTasks(tasks: List<MoodleTask>, courses: Map<Long, String>, busy: Boolean, open: (MoodleTask) -> Unit) {
+private fun PendingTasks(tasks: List<MoodleTask>, courses: Map<Long, String>, open: (MoodleTask) -> Unit) {
     val now = OffsetDateTime.now()
-    val pending = tasks.filter { it.status in actionableStatuses }.sortedWith(compareBy(nullsLast(), MoodleTask::due))
+    val pending = tasks.filter { it.pending }.sortedWith(compareBy(nullsLast(), MoodleTask::due))
     val upcoming = pending.filter { it.due?.let { due -> !due.isBefore(now) && due.isBefore(now.plusDays(7)) } == true }
     val overdue = pending.filter { it.due?.isBefore(now) == true }
-    TaskSection("Próximas a vencer", upcoming, courses, busy, open)
-    OverdueCourses(overdue, courses, busy, open)
-    TaskSection("Otras pendientes", pending - upcoming.toSet() - overdue.toSet(), courses, busy, open)
-    TaskSection("Estado por confirmar", tasks.filter { it.status == "unknown" }, courses, busy, open)
-    TaskSection("Entregadas", tasks.filter { it.status == "submitted" }, courses, busy, open)
+    TaskSection("Próximas a vencer", upcoming, courses, open)
+    if (courses.isEmpty()) TaskSection("Vencidas", overdue, courses, open) else OverdueCourses(overdue, courses, open)
+    TaskSection("Otras pendientes", pending - upcoming.toSet() - overdue.toSet(), courses, open)
+    TaskSection("Estado por confirmar", tasks.filter { it.status == "unknown" }, courses, open)
+    TaskSection("Entregadas", tasks.filter { it.status == "submitted" }, courses, open)
 }
 
 @Composable
 private fun TaskSection(title: String, tasks: List<MoodleTask>, courses: Map<Long, String>,
-                        busy: Boolean, open: (MoodleTask) -> Unit) {
+                        open: (MoodleTask) -> Unit) {
     if (tasks.isEmpty()) return
     Text(title, style = MaterialTheme.typography.titleMedium)
-    tasks.forEach { task -> MoodleTaskCard(task, courses[task.courseId], busy, open) }
+    tasks.forEach { task -> MoodleTaskCard(task, courses[task.courseId], open) }
 }
 
 @Composable
-private fun OverdueCourses(tasks: List<MoodleTask>, courses: Map<Long, String>, busy: Boolean, open: (MoodleTask) -> Unit) {
+private fun OverdueCourses(tasks: List<MoodleTask>, courses: Map<Long, String>, open: (MoodleTask) -> Unit) {
     if (tasks.isEmpty()) return
     var expandedCourse by rememberSaveable { mutableStateOf<Long?>(null) }
     Text("Vencidas", style = MaterialTheme.typography.titleMedium)
@@ -224,7 +255,7 @@ private fun OverdueCourses(tasks: List<MoodleTask>, courses: Map<Long, String>, 
                     expandedCourse = if (expanded) null else courseId
                 }
                 if (expanded) Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    courseTasks.forEach { MoodleTaskCard(it, null, busy, open) }
+                    courseTasks.forEach { MoodleTaskCard(it, null, open) }
                 }
             }
         }
@@ -232,15 +263,21 @@ private fun OverdueCourses(tasks: List<MoodleTask>, courses: Map<Long, String>, 
 }
 
 @Composable
-private fun MoodleTaskCard(task: MoodleTask, courseName: String?, busy: Boolean, open: (MoodleTask) -> Unit) {
+internal fun MoodleTaskCard(task: MoodleTask, courseName: String?, open: (MoodleTask) -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth().testTag("moodle_task_${task.id}")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(task.title, style = MaterialTheme.typography.titleMedium)
-            courseName?.let { Text(it) }
+            courseName?.let { Text("$it · Moodle") }
             Text(formatDue(task))
-            if (task.status == "draft") Text("Borrador en Moodle", style = MaterialTheme.typography.labelMedium)
-            if (task.status == "untracked") Text("Entrega fuera de Moodle", style = MaterialTheme.typography.labelMedium)
-            TextButton({ open(task) }, enabled = !busy) { Text("Abrir tutor IA") }
+            val status = when (task.status) {
+                "draft" -> "Borrador en Moodle"
+                "untracked" -> "Entrega fuera de Moodle"
+                "submitted" -> "Entregada"
+                "unknown" -> "Estado por confirmar"
+                else -> if (task.due?.isBefore(OffsetDateTime.now()) == true) "Vencida" else "Pendiente"
+            }
+            Text(status, style = MaterialTheme.typography.labelMedium)
+            TextButton({ open(task) }, modifier = Modifier.testTag("open_moodle_task_${task.id}")) { Text("Abrir tutor IA") }
         }
     }
 }
@@ -249,13 +286,24 @@ private fun formatDue(task: MoodleTask) =
     task.due?.atZoneSameInstant(ZoneId.systemDefault())?.format(dueFormat) ?: "Sin fecha de entrega"
 
 @Composable
-private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewModel) {
+private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
     var request by rememberSaveable(tutor.task.id) { mutableStateOf("") }
+    var descriptionOpen by rememberSaveable(tutor.task.id) { mutableStateOf(false) }
     val status = tutor.quota
     val allowed = status != null && (status.used || status.remaining > 0) && !state.busy
     PageColumn {
-        TextButton(vm::closeTutor) { Text("Volver a las tareas") }
+        TextButton(onBack) { Text("Volver a las tareas") }
         PageTitle("Asistente de IA", tutor.task.title)
+        Text(formatDue(tutor.task))
+        if (tutor.description.isNotBlank()) OutlinedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 14.dp)) {
+                CourseDisclosure("Consigna de Moodle", "Instrucciones de la tarea", descriptionOpen,
+                    Modifier.fillMaxWidth()) { descriptionOpen = !descriptionOpen }
+                if (descriptionOpen) SelectionContainer { Text(tutor.description, Modifier.padding(bottom = 14.dp)) }
+            }
+        }
+        if (state.needsLogin) PrimaryButton("Continuar con Microsoft", onLogin, enabled = !state.signingIn)
+        else if (status == null && !state.busy) OutlinedButton({ vm.openTutor(tutor.task) }) { Text("Volver a cargar la tarea") }
         status?.let {
             Text("Cupos restantes de tareas: ${it.remaining} de ${it.taskLimit}")
         }

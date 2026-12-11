@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ec.edu.aulaclara.data.DeliveryFilter
+import ec.edu.aulaclara.data.remote.MoodleTask
 
 @Composable
 internal fun DeliveryListScreen(
@@ -19,11 +20,12 @@ internal fun DeliveryListScreen(
     onBack: () -> Unit,
     onNew: () -> Unit,
     onDetail: (Long) -> Unit,
+    onMoodleTask: (MoodleTask) -> Unit,
     onQueryChange: (String) -> Unit,
-    onApplyFilters: (DeliveryFilter, Long?) -> Unit,
+    onApplyFilters: (DeliveryFilter, String?) -> Unit,
     onClearFilters: () -> Unit,
 ) {
-    val (query, filter, subjectId) = state.filters
+    val (query, filter, subjectKey) = state.filters
     var showFilters by rememberSaveable { mutableStateOf(false) }
     val visible = state.visible
     ScreenFrame("Entregas", onBack) { padding ->
@@ -37,7 +39,7 @@ internal fun DeliveryListScreen(
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 InputChip(selected = true, onClick = { showFilters = true }, label = { Text(filter.label) })
-                InputChip(selected = subjectId != null, onClick = { showFilters = true }, label = { Text(state.subjects.find { it.id == subjectId }?.name ?: "Todas las materias") })
+                InputChip(selected = subjectKey != null, onClick = { showFilters = true }, label = { Text(state.subjects.find { it.key == subjectKey }?.label ?: "Todas las materias") })
             }
             Text("${visible.size} ${if (visible.size == 1) "entrega" else "entregas"}", style = MaterialTheme.typography.labelSmall)
             if (visible.isEmpty()) {
@@ -47,13 +49,13 @@ internal fun DeliveryListScreen(
                     SecondaryButton("Mostrar todas", onClearFilters)
                 }
             }
-            visible.forEach { item -> DeliveryCard(item.delivery, item.subject, item.type) { onDetail(item.delivery.id) } }
+            visible.forEach { entry -> AgendaEntryCard(entry, onDetail, onMoodleTask) }
             if (!state.empty) PrimaryButton("Nueva entrega", onNew, Modifier.testTag("new_delivery"), AulaIcons.Add)
         }
     }
     if (showFilters) {
         var draftFilter by rememberSaveable { mutableStateOf(filter) }
-        var draftSubject by rememberSaveable { mutableStateOf(subjectId) }
+        var draftSubject by rememberSaveable { mutableStateOf(subjectKey) }
         ModalBottomSheet(onDismissRequest = { showFilters = false }) {
             Column(Modifier.fillMaxWidth().heightIn(max = 620.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -64,7 +66,7 @@ internal fun DeliveryListScreen(
                 }
                 SectionLabel("Materia")
                 FilterSubject("Todas las materias", draftSubject == null) { draftSubject = null }
-                state.subjects.forEach { s -> FilterSubject(s.name, draftSubject == s.id) { draftSubject = s.id } }
+                state.subjects.forEach { s -> FilterSubject(s.label, draftSubject == s.key) { draftSubject = s.key } }
                 TextButton({ draftFilter = DeliveryFilter.ALL; draftSubject = null }) { Text("Limpiar filtros") }
                 PrimaryButton("Aplicar filtros", { onApplyFilters(draftFilter, draftSubject); showFilters = false })
             }
