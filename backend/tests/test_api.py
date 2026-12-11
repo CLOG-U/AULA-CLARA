@@ -39,11 +39,10 @@ def test_accounts_and_moodle_preview_are_isolated(tmp_path, monkeypatch):
             response = client.post("/v1/moodle/tasks", headers=headers, json=body)
             assert response.status_code == 200, response.text
             preview = response.json()
-            assert preview["limit"] == 3
-            assert preview["incomplete"] and preview["has_more"]
+            assert preview["incomplete"]
             assert preview["tasks"][0]["due_at"] == "2026-12-21T18:00:00-05:00"
             assert [task["title"] for task in preview["tasks"]] == [
-                f"Tarea {number} de {username}" for number in range(1, 4)
+                f"Tarea {number} de {username}" for number in range(1, 6)
             ]
 
         assert client.post("/v1/auth/logout", headers=first).status_code == 204

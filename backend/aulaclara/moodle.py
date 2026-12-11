@@ -10,9 +10,6 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from pydantic import BaseModel, Field, SecretStr
 
-TASK_LIMIT = 3
-
-
 class MoodleCredentials(BaseModel):
     username: str = Field(min_length=1, max_length=254, pattern=r"\S")
     password: SecretStr = Field(min_length=1, max_length=256)
@@ -26,10 +23,9 @@ class MoodleTask(BaseModel):
 
 
 class TaskPreview(BaseModel):
-    tasks: list[MoodleTask] = Field(max_length=TASK_LIMIT)
-    limit: int = TASK_LIMIT
+    tasks: list[MoodleTask]
     incomplete: bool
-    has_more: bool
+    has_more: bool  # Read by the first Android pilot build.
 
 
 class MoodleError(Exception):
@@ -71,8 +67,6 @@ class Moodle:
         tasks = []
         seen = set()
         for row in payload.get("assignments", ()):
-            if len(tasks) == TASK_LIMIT:
-                break
             identifier = row.get("assignment_id")
             if type(identifier) is not int or identifier <= 0 or identifier in seen:
                 continue
@@ -82,7 +76,7 @@ class Moodle:
                 deadline = deadline.replace(tzinfo=self.timezone)
             tasks.append(MoodleTask(assignment_id=identifier, title=row["title"], course=row["course"], due_at=deadline))
         return TaskPreview(tasks=tasks, incomplete=bool(payload.get("incomplete")),
-                           has_more=bool(payload.get("has_more")) or len(payload.get("assignments", ())) > TASK_LIMIT)
+                           has_more=bool(payload.get("has_more")))
 
     async def list_tasks(self, credentials: MoodleCredentials) -> dict:
         with TemporaryDirectory(prefix="aula-clara-moodle-") as folder:
@@ -105,7 +99,7 @@ class Moodle:
                 async with stdio_client(server, errlog=stderr) as (reader, writer), ClientSession(reader, writer) as client:
                     await client.initialize()
                     result = await client.call_tool("list_assignments", {
-                        "mode": "upcoming", "only_pending": True, "limit": TASK_LIMIT,
+                        "mode": "all", "only_pending": True,
                     })
             if not isinstance(getattr(result, "structured_content", None), dict):
                 raise ValueError("Missing structured Moodle result")

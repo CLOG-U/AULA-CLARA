@@ -2,7 +2,7 @@
 
 Agenda académica Android de Carlos Luis Ortiz García, para Desarrollo de Aplicaciones Móviles Nativas. Kotlin, Jetpack Compose, MVVM y persistencia SQLite con Room. Se conserva el repositorio original del proyecto.
 
-La opción **Ajustes → Moodle** permite iniciar una sesión de integración y consultar hasta tres tareas pendientes. El plan y las pruebas del backend están en la [guía de Moodle e IA](docs/integracion-moodle-ia.md).
+La opción **Ajustes → Moodle** permite iniciar una sesión de integración y consultar las tareas pendientes. El plan y las pruebas del backend están en la [guía de Moodle e IA](docs/integracion-moodle-ia.md).
 
 ## Ejecutar
 

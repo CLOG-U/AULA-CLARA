@@ -5,14 +5,16 @@
 - Desplegar un backend HTTPS en Render con PostgreSQL para las cuentas y sesiones de integración. Mantener Room como almacenamiento de la agenda en Android.
 - Desde **Ajustes → Moodle**, crear o iniciar una cuenta de integración vinculada al correo de la agenda local. Cada cuenta tiene su sesión de servidor.
 - Consultar Moodle con el MCP mediante una conexión individual. El piloto usa las credenciales de Moodle durante la consulta y las descarta al finalizar. La institución se configura en el servidor.
-- Devolver hasta **tres tareas pendientes por cuenta**. Probar el aislamiento de dos cuentas, credenciales incorrectas, una consulta parcial y un resultado con más de tres tareas.
+- Consultar todas las tareas pendientes de los cursos visibles según el alcance del MCP. Probar el aislamiento de dos cuentas, credenciales incorrectas, una consulta parcial y un resultado con más de tres tareas. Consultar e importar tareas no requiere consumir créditos de IA.
 - Revisar el flujo en un dispositivo virtual mediante Android Studio antes de pasar al teléfono físico.
 
 ## Parte 2 · Importación y chat
 
-- Exponer materias con su ID de Moodle. Mostrar materias y tareas para que el estudiante elija cuáles incorporar. Aplicar en servidor un máximo de **tres tareas de Moodle importadas por cuenta** y reutilizar los IDs para actualizar sin duplicados. Las entregas manuales siguen su flujo habitual.
+- Exponer materias con su ID de Moodle. Mostrar materias y tareas para que el estudiante elija cuáles incorporar. Reutilizar los IDs para actualizar sin duplicados.
 - Mostrar consigna, rúbrica y anexos en el detalle. Resolver prórrogas y fechas sin zona horaria antes de programar recordatorios.
-- Integrar la API de IA en el backend. Ofrecer **Obtener recomendaciones** y **Generar con IA**, con un chat por tarea importada, borrador revisable y visualización de PDF o descarga de DOCX. Guardar la clave de IA en las variables de Render. Definir la cuota de mensajes cuando se conozcan los límites del proveedor.
+- Integrar la API de IA en el backend y guardar la clave en Render. Ofrecer **Obtener recomendaciones** y **Generar con IA**, con un tutor por tarea importada, borrador revisable y visualización de PDF o descarga de DOCX.
+- Permitir la generación con IA en hasta **tres tareas distintas por cuenta** durante el piloto. Guardar la cuota en PostgreSQL y reservar el cupo de forma atómica antes de llamar al proveedor. Mostrar los cupos restantes en Android. Aplicar también un presupuesto de mensajes y tokens por cuenta y por tarea, que cubra las recomendaciones y los refinamientos. El piloto comienza sin renovación automática de la cuota.
+- Dar al tutor la consigna y la rúbrica de la tarea elegida. Guiar con explicaciones, preguntas, retroalimentación y borradores relacionados con esa consigna. El backend solo acepta solicitudes asociadas a una tarea a la que el estudiante tiene acceso. Las peticiones ajenas a esa actividad, como crear una web por encargo, se rechazan. Si Moodle sí pide una web, el tutor puede orientar sobre esa entrega dentro del mismo presupuesto.
 
 ## Parte 3 · Entrega
 
@@ -36,10 +38,10 @@ DATABASE_URL=sqlite:///./aula-clara.db MOODLE_URL=https://aulavirtualmoodle.ulea
 1. En Android Studio, abrir el repositorio y ejecutar `app` con la variante `debug` en un dispositivo virtual Android API 26 o posterior. La dirección predeterminada es `https://aula-clara-api.onrender.com`.
 2. Para probar el servidor local desde el emulador, añadir `AULA_CLARA_API_URL=http://10.0.2.2:8000` a `local.properties` y sincronizar Gradle. Para el teléfono se usa la dirección HTTPS de Render.
 3. Ingresar a la agenda y elegir **Ajustes → Moodle → Crear cuenta de integración**. Crear una contraseña de Aula Clara de al menos 12 caracteres. La sesión remota se conserva en memoria mientras se usa la app y vence en el servidor tras 12 horas. La sesión de Room conserva su flujo local.
-4. Ingresar el usuario y la contraseña de la cuenta de prueba de Moodle. Verificar que **Consultar tareas** muestre hasta tres. Si Microsoft solicita verificación adicional, el piloto informa que no pudo completar el acceso. La consulta usa un proceso MCP aislado y descarta las credenciales y archivos temporales al finalizar.
+4. Ingresar el usuario y la contraseña de la cuenta de prueba de Moodle. Verificar las tareas en **Consultar tareas**. Si Microsoft solicita verificación adicional, el piloto informa que no pudo completar el acceso. La consulta usa un proceso MCP aislado y descarta las credenciales y archivos temporales al finalizar.
 5. Cerrar la sesión de integración y probar otra cuenta. Para verificar el servidor sin Moodle real, ejecutar `uv run --locked pytest -q` desde `backend`.
 
-Para ejecutar la prueba instrumentada `moodleAccountCanSeeAtMostThreeTasks` desde Android Studio, levantar el servidor simulado en lugar del comando anterior y conservar la URL local del paso 2. La prueba crea sus cuentas y verifica que la app muestra tres de las cuatro tareas de prueba.
+Para ejecutar la prueba instrumentada `moodleAccountCanSeeAllPendingTasks` desde Android Studio, levantar el servidor simulado en lugar del comando anterior y conservar la URL local del paso 2. La prueba crea sus cuentas y verifica que la app muestra las cuatro tareas de prueba.
 
 ```bash
 DATABASE_URL=sqlite:///./aula-clara-emulator.db \

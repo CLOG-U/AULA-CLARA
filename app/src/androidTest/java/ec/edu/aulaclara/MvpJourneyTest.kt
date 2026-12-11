@@ -48,32 +48,36 @@ class MvpJourneyTest {
         bitmap.recycle()
     }
 
-    @Test fun moodleAccountCanSeeAtMostThreeTasks() {
-        ui.waitUntil(30_000) { ui.onAllNodesWithText("Crear cuenta").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithText("Crear cuenta").performScrollTo().performClick()
-        ui.onNodeWithTag("register_name").performTextInput("Estudiante Moodle")
-        ui.onNodeWithTag("auth_email").performTextInput("moodle${System.nanoTime()}@example.com")
-        ui.onNodeWithTag("auth_password").performTextInput("AgendaPrueba2026")
-        ui.onNodeWithText("Confirmar contraseña").performScrollTo().performTextInput("AgendaPrueba2026")
-        clickTag("auth_submit")
-        waitForText("Hola, Estudiante")
+    @Test fun moodleAccountCanSeeAllPendingTasks() {
+        assertTrue("Configure the local fixture URL before running this test.",
+            BuildConfig.AULA_CLARA_API_URL == "http://10.0.2.2:8000")
+        val repository = (ui.activity.application as AulaClaraApplication).agendaRepository
+        val email = "moodle${System.nanoTime()}@example.com"
+        assertTrue(runBlocking { repository.authenticate("Estudiante Moodle", email, "AgendaPrueba2026", true) })
+        awaitMoodleText("Hola, Estudiante")
         ui.onNodeWithTag("nav_settings").performClick()
         ui.onNodeWithText("Moodle").performScrollTo().performClick()
-        waitForText("Consulta hasta tres tareas pendientes.")
+        awaitMoodleText("Consulta tus tareas pendientes.")
         ui.onNodeWithText("Crear cuenta de integración").performScrollTo().performClick()
         ui.onNodeWithText("Registrar cuenta").performScrollTo().assertIsNotEnabled()
         ui.onNodeWithText("Contraseña de integración").performTextInput("IntegracionPrueba2026")
         ui.onNodeWithText("Registrar cuenta").performScrollTo().performClick()
-        waitForText("Usuario de Moodle")
+        awaitMoodleText("Usuario de Moodle")
         ui.onNodeWithText("Usuario de Moodle").performTextReplacement("estudiante")
         ui.onNodeWithText("Contraseña de Moodle").performTextInput("moodle-prueba")
         ui.onNodeWithText("Consultar tareas").performScrollTo().performClick()
-        waitForText("Actividad de prueba 3")
-        ui.onNodeWithText("Actividad de prueba 1").assertExists()
-        ui.onNodeWithText("Actividad de prueba 2").assertExists()
-        ui.onNodeWithText("Actividad de prueba 4").assertDoesNotExist()
+        awaitMoodleText("Actividad de prueba 4")
+        (1..4).forEach { ui.onNodeWithText("Actividad de prueba $it").assertExists() }
         ui.onNodeWithText("Cerrar sesión de integración").performScrollTo().performClick()
-        waitForText("Iniciar sesión en la integración")
+        awaitMoodleText("Inicia sesión en la integración")
+    }
+
+    private fun awaitMoodleText(expected: String) {
+        try {
+            ui.waitUntil(25_000) { ui.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty() }
+        } catch (error: ComposeTimeoutException) {
+            throw AssertionError("Expected '$expected' in the emulator.\n${ui.onRoot().printToString()}", error)
+        }
     }
 
     @Test fun createEditCompleteAndDeleteDelivery() {

@@ -37,7 +37,7 @@ private val dueFormat = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.
 internal fun MoodleRoute(email: String, owner: ViewModelStoreOwner, onBack: () -> Unit) {
     PageColumn {
         TextButton(onBack) { Text("Volver a ajustes") }
-        PageTitle("Moodle", "Consulta hasta tres tareas pendientes.")
+        PageTitle("Moodle", "Consulta tus tareas pendientes.")
         val vm = viewModel<MoodleViewModel>(viewModelStoreOwner = owner, key = "moodle:$email") {
             MoodleViewModel(MoodleApi(BuildConfig.AULA_CLARA_API_URL), email)
         }
@@ -98,8 +98,7 @@ private fun ConsultationForm(
     state.preview?.let { result ->
         when {
             result.incomplete -> InfoBox("La consulta quedó incompleta. Moodle puede tener otras tareas pendientes.")
-            result.hasMore -> InfoBox("Se muestran las tres primeras tareas pendientes.")
-            result.tasks.isEmpty() -> InfoBox("Moodle no muestra tareas próximas pendientes.")
+            result.tasks.isEmpty() -> InfoBox("Moodle no muestra tareas pendientes.")
         }
         result.tasks.forEach { task ->
             OutlinedCard(Modifier.fillMaxWidth()) {

@@ -18,7 +18,6 @@ internal data class MoodleTask(
 internal data class MoodlePreview(
     val tasks: List<MoodleTask>,
     val incomplete: Boolean,
-    val hasMore: Boolean,
 )
 
 internal class ApiError(val status: Int, override val message: String) : IOException(message)
@@ -41,7 +40,7 @@ internal class MoodleApi(private val baseUrl: String) {
             token,
         )
         val items = data.getJSONArray("tasks")
-        val tasks = (0 until minOf(items.length(), 3)).map { index ->
+        val tasks = (0 until items.length()).map { index ->
             val item = items.getJSONObject(index)
             MoodleTask(
                 item.getLong("assignment_id"),
@@ -50,7 +49,7 @@ internal class MoodleApi(private val baseUrl: String) {
                 if (item.isNull("due_at")) null else OffsetDateTime.parse(item.getString("due_at")),
             )
         }
-        return MoodlePreview(tasks, data.getBoolean("incomplete"), data.getBoolean("has_more"))
+        return MoodlePreview(tasks, data.getBoolean("incomplete"))
     }
 
     private suspend fun post(path: String, body: JSONObject?, token: String? = null): JSONObject =
