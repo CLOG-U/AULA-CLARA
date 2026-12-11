@@ -38,11 +38,6 @@ internal fun MoodleRoute(email: String, owner: ViewModelStoreOwner, onBack: () -
     PageColumn {
         TextButton(onBack) { Text("Volver a ajustes") }
         PageTitle("Moodle", "Consulta hasta tres tareas pendientes.")
-        if (BuildConfig.AULA_CLARA_API_URL.isBlank()) {
-            InfoBox("Configura la dirección del backend para usar Moodle.")
-            return@PageColumn
-        }
-
         val vm = viewModel<MoodleViewModel>(viewModelStoreOwner = owner, key = "moodle:$email") {
             MoodleViewModel(MoodleApi(BuildConfig.AULA_CLARA_API_URL), email)
         }

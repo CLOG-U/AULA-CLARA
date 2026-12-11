@@ -11,9 +11,11 @@ plugins {
 val localProperties = Properties().apply {
     rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
 }
+val emulatorApiUrl = "http://10.0.2.2:8000"
+val deployedApiUrl = "https://aula-clara-api.onrender.com"
 val apiUrl = (providers.gradleProperty("AULA_CLARA_API_URL").orNull
-    ?: localProperties.getProperty("AULA_CLARA_API_URL")).orEmpty().trimEnd('/')
-if (apiUrl.isNotBlank()) {
+    ?: localProperties.getProperty("AULA_CLARA_API_URL") ?: deployedApiUrl).trimEnd('/')
+if (apiUrl != emulatorApiUrl) {
     val uri = URI(apiUrl)
     require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
         uri.rawPath.isEmpty() && uri.rawQuery == null && uri.rawFragment == null) {
@@ -31,7 +33,8 @@ android {
         versionCode = 4
         versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "AULA_CLARA_API_URL", "\"$apiUrl\"")
+        val releaseApiUrl = if (apiUrl == emulatorApiUrl) deployedApiUrl else apiUrl
+        buildConfigField("String", "AULA_CLARA_API_URL", "\"$releaseApiUrl\"")
     }
     buildFeatures {
         compose = true
@@ -39,8 +42,7 @@ android {
     }
     buildTypes {
         debug {
-            val debugApiUrl = apiUrl.ifBlank { "http://10.0.2.2:8000" }
-            buildConfigField("String", "AULA_CLARA_API_URL", "\"$debugApiUrl\"")
+            buildConfigField("String", "AULA_CLARA_API_URL", "\"$apiUrl\"")
         }
     }
     compileOptions {

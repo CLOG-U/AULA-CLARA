@@ -33,8 +33,8 @@ DATABASE_URL=sqlite:///./aula-clara.db MOODLE_URL=https://aulavirtualmoodle.ulea
   uv run uvicorn aulaclara.api:render_app --factory --host 127.0.0.1 --port 8000
 ```
 
-1. En Android Studio, abrir el repositorio y ejecutar `app` con la variante `debug` en un dispositivo virtual Android API 26 o posterior. El emulador accede al backend local en `10.0.2.2:8000`.
-2. Para probar Render, añadir `AULA_CLARA_API_URL=https://URL-DE-TU-SERVICIO` a `local.properties` (usar el origen del servicio), sincronizar Gradle y volver a ejecutar. Usar la dirección HTTPS también para la futura prueba con teléfono.
+1. En Android Studio, abrir el repositorio y ejecutar `app` con la variante `debug` en un dispositivo virtual Android API 26 o posterior. La dirección predeterminada es `https://aula-clara-api.onrender.com`.
+2. Para probar el servidor local desde el emulador, añadir `AULA_CLARA_API_URL=http://10.0.2.2:8000` a `local.properties` y sincronizar Gradle. Para el teléfono se usa la dirección HTTPS de Render.
 3. Ingresar a la agenda y elegir **Ajustes → Moodle → Crear cuenta de integración**. Crear una contraseña de Aula Clara de al menos 12 caracteres. La sesión remota se conserva en memoria mientras se usa la app y vence en el servidor tras 12 horas. La sesión de Room conserva su flujo local.
 4. Ingresar el usuario y la contraseña de la cuenta de prueba de Moodle. Verificar que **Consultar tareas** muestre hasta tres. Si Microsoft solicita verificación adicional, el piloto informa que no pudo completar el acceso. La consulta usa un proceso MCP aislado y descarta las credenciales y archivos temporales al finalizar.
 5. Cerrar la sesión de integración y probar otra cuenta. Para verificar el servidor sin Moodle real, ejecutar `uv run --locked pytest -q` desde `backend`.

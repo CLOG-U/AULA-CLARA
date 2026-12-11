@@ -60,7 +60,7 @@ internal class MoodleApi(private val baseUrl: String) {
                 connection.requestMethod = "POST"
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 20_000
-                connection.readTimeout = 120_000
+                connection.readTimeout = 180_000
                 connection.setRequestProperty("Accept", "application/json")
                 token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
                 if (body != null) {
