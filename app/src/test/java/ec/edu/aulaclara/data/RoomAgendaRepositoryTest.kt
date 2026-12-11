@@ -1,6 +1,7 @@
 package ec.edu.aulaclara.data
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import ec.edu.aulaclara.di.AulaClaraApplication
 import androidx.test.core.app.ApplicationProvider
 import ec.edu.aulaclara.data.local.AgendaDatabase
@@ -88,6 +89,36 @@ class RoomAgendaRepositoryTest {
         repo.signOut()
         assertTrue(repo.authenticate("", " ANA@EJEMPLO.COM ", "ClaveSegura2026", false))
         assertEquals(id, repo.agenda.value.deliveries.single().id)
+    }
+
+    @Test fun v1UpgradeKeepsAgendaAndClosesHistoricalDemoSession() = runBlocking {
+        account()
+        val delivery = repo.saveDelivery(draft())!!
+        repo.setTheme("Oscuro")
+        close()
+        withContext(Dispatchers.IO) {
+            SQLiteDatabase.openDatabase(context.getDatabasePath(file).absolutePath, null,
+                SQLiteDatabase.OPEN_READWRITE).use { previous ->
+                // Recreate the version 1 account schema around the existing agenda rows.
+                previous.setForeignKeyConstraintsEnabled(false)
+                previous.execSQL("CREATE TABLE accounts_v1 (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "name TEXT NOT NULL, email TEXT NOT NULL, salt TEXT NOT NULL, passwordHash TEXT NOT NULL, " +
+                    "theme TEXT NOT NULL, reminders INTEGER NOT NULL, deliveryOrder TEXT NOT NULL)")
+                previous.execSQL("INSERT INTO accounts_v1 SELECT id, name, email, salt, passwordHash, theme, reminders, deliveryOrder FROM accounts")
+                previous.execSQL("DROP TABLE accounts")
+                previous.execSQL("ALTER TABLE accounts_v1 RENAME TO accounts")
+                previous.execSQL("CREATE UNIQUE INDEX index_accounts_email ON accounts(email)")
+                previous.execSQL("INSERT INTO accounts (name, email, salt, passwordHash, theme, reminders, deliveryOrder) " +
+                    "VALUES ('Demo', 'demo@aula-clara.local', '', '', 'Sistema', 0, 'DATE')")
+                previous.execSQL("UPDATE session SET accountId = (SELECT id FROM accounts WHERE email = 'demo@aula-clara.local')")
+                previous.version = 1
+            }
+        }
+        open()
+        assertNull(repo.agenda.value.session)
+        repo.signInInstitutional(InstitutionalProfile("ana-uleam", "Ana", "ana", "ana@ejemplo.com"))
+        assertEquals(delivery, repo.agenda.value.deliveries.single().id)
+        assertEquals("Oscuro", repo.agenda.value.preferences.theme)
     }
 
     @Test fun catalogsEnforceDuplicatesAndReferencesAcrossConcurrentWrites() = runBlocking {
