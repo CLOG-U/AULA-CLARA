@@ -12,6 +12,7 @@ from sqlalchemy import insert, select, update
 from .accounts import Accounts, accounts, metadata, utc_now
 from .moodle import MoodleError
 from .tutor import TutorOutput
+from .tutor_office import file_pptx, file_xlsx
 
 documents = Table(
     "tutor_documents", metadata,
@@ -85,6 +86,12 @@ def generated_file(identifier: str, title: str, result: TutorOutput) -> tuple[st
     name = f"Aula-Clara-{identifier[:16]}"
     if result.kind == "docx":
         return f"{name}.docx", document_docx(title, result.text, result.cover_only), result.text
+    if result.kind == "pptx":
+        content, preview = file_pptx(title, result.slides)
+        return f"{name}.pptx", content, result.text + "\n\n" + preview
+    if result.kind == "xlsx":
+        content, preview = file_xlsx(title, result.sheets)
+        return f"{name}.xlsx", content, result.text + "\n\n" + preview
     if result.kind == "files":
         preview = "\n\n".join([result.text, *(f"{file.path}\n{file.content}" for file in result.files)])
         if len(result.files) == 1 and "/" not in result.files[0].path:

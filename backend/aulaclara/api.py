@@ -56,7 +56,7 @@ class TutorMessage(BaseModel):
     mode: Literal["orientar", "borrador", "generar"]
     prompt: str = Field(default="", max_length=4_000)
     academic_profile: AcademicProfile | None = None
-    output_format: Literal["pdf", "docx", "solicitado"] = "pdf"
+    output_format: Literal["pdf", "docx", "pptx", "xlsx", "solicitado"] = "pdf"
 
 
 class DeliveryConfirmation(BaseModel):

@@ -155,6 +155,8 @@ class MvpJourneyTest {
         ui.onNodeWithText("Guardar archivo extraído").assertExists()
         ui.onNodeWithText("Cerrar contenido").performScrollTo().performClick()
         ui.onNodeWithText("Añadir documentos").assertExists()
+        ui.onNodeWithText("Formato de entrega").assertDoesNotExist()
+        ui.onNodeWithTag("tutor_request").performScrollTo().performTextInput("Quiero un PDF para la portada del ciclo del agua")
         ui.onNodeWithText("Generar entrega").performScrollTo().performClick()
         awaitMoodleText("Perfil académico")
         ui.onNodeWithTag("academic_studies").performTextInput("Licenciatura en educación")
@@ -177,14 +179,21 @@ class MvpJourneyTest {
         awaitMoodleText("Aceptar y enviar")
         ui.onNodeWithText("Aceptar y enviar").performClick()
         awaitMoodleText("Entregada en Moodle")
+        ui.onNodeWithTag("tutor_request").performScrollTo().performTextReplacement("Quiero un PowerPoint de dos diapositivas")
+        ui.onNodeWithText("Generar entrega").performScrollTo().performClick()
+        awaitMoodleText(".pptx", substring = true)
+        ui.onNodeWithTag("tutor_request").performScrollTo().performTextReplacement("Quiero un Excel con las observaciones")
+        ui.onNodeWithText("Generar entrega").performScrollTo().performClick()
+        awaitMoodleText(".xlsx", substring = true)
+        ui.onNodeWithText("Cupos restantes de tareas: 2 de 3").assertExists()
         ui.onNodeWithText("Volver a las tareas").performScrollTo().performClick()
         awaitMoodleText("Entregadas")
         ui.onNodeWithText("Actividad de prueba 1").assertExists()
     }
 
-    private fun awaitMoodleText(expected: String) {
+    private fun awaitMoodleText(expected: String, substring: Boolean = false) {
         try {
-            ui.waitUntil(25_000) { ui.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(25_000) { ui.onAllNodesWithText(expected, substring = substring).fetchSemanticsNodes().isNotEmpty() }
         } catch (error: ComposeTimeoutException) {
             throw AssertionError("Expected '$expected' in the emulator.\n${ui.onRoot().printToString()}", error)
         }

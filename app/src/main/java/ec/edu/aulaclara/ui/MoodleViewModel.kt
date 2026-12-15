@@ -293,10 +293,10 @@ internal class MoodleViewModel(
         }
     }
 
-    fun tutorAnswer(mode: String, prompt: String, outputFormat: String = "pdf") {
+    fun tutorAnswer(mode: String, prompt: String) {
         val task = state.value.tutor?.task ?: return
         perform { login ->
-            val status = api.tutorAnswer(login, task, mode, prompt, outputFormat, academicProfile(login.profile.id))
+            val status = api.tutorAnswer(login, task, mode, prompt, academicProfile(login.profile.id))
             if (agenda.value.session?.institutionalId != login.profile.id) return@perform
             val catalog = MoodleCatalog.load(agenda.value.moodleCache)
             if (catalog != null) repository.saveMoodleCache(login.profile.id, catalog.withRemaining(status.remaining))

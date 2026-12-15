@@ -5,6 +5,8 @@ from zipfile import ZipFile
 from docx import Document
 
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+from pptx import Presentation
 from pypdf import PdfReader
 
 from emulator_fixture import FixtureMoodleMobile, FixtureTutor, SITE, fixture_app
@@ -116,7 +118,7 @@ def test_student_can_choose_different_outputs_on_the_same_task(tmp_path):
         assert generated.json()["remaining"] == 2
         assert tutor.profiles == [profile, profile]
         unsupported = client.post("/v2/tutor/1", json={
-            **request, "output_format": "solicitado", "prompt": "Genera un PPTX.",
+            **request, "output_format": "solicitado", "prompt": "Genera un PSD.",
         }, headers=headers)
         assert unsupported.status_code == 200, unsupported.text
         assert unsupported.json()["document"] is None
@@ -137,3 +139,35 @@ def test_student_can_choose_different_outputs_on_the_same_task(tmp_path):
         declaration = client.get(path + "/requirements", headers=headers).json()["declaration"]
         result = client.post(path + "/submit", json={"statement_digest": declaration["digest"]}, headers=headers)
         assert result.json()["status"] == "submitted"
+
+
+def test_powerpoint_and_excel_requests_deliver_native_files_without_using_another_slot(tmp_path):
+    with TestClient(fixture_app(f"sqlite:///{tmp_path / 'accounts.db'}")) as client:
+        _, headers = finish_login(client, launch_login(client))
+        body = {"course_id": 7, "mode": "generar", "output_format": "solicitado"}
+        generated = client.post("/v2/tutor/1", json={**body, "prompt": "Quiero un PowerPoint de dos diapositivas."}, headers=headers)
+        assert generated.status_code == 200, generated.text
+        deck = generated.json()["document"]
+        assert deck["filename"].endswith(".pptx") and "Diapositiva 2" in deck["body"]
+        response = client.get(f"{ASSIGNMENT}/documents/{deck['id']}/file", headers=headers)
+        assert response.headers["content-type"] == "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        slides = Presentation(BytesIO(response.content)).slides
+        assert len(slides) == 2
+        assert "Evaporación" in slides[0].shapes[1].text
+        assert slides[0].notes_slide.notes_text_frame.text == "Usa el dibujo de la consigna."
+
+        generated = client.post("/v2/tutor/1", json={**body, "prompt": "Quiero un Excel de observaciones con el total."}, headers=headers)
+        assert generated.status_code == 200, generated.text
+        assert generated.json()["remaining"] == 2
+        sheet = generated.json()["document"]
+        assert sheet["filename"].endswith(".xlsx") and "Observaciones" in sheet["body"]
+        route = f"{ASSIGNMENT}/documents/{sheet['id']}"
+        response = client.get(route + "/file", headers=headers)
+        assert response.headers["content-type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        with BytesIO(response.content) as file:
+            workbook = load_workbook(file)
+            assert workbook["Observaciones"]["B2"].value == 4.5
+            assert workbook["Observaciones"]["B4"].value == "=SUM(B2:B3)"
+        declaration = client.get(route + "/requirements", headers=headers).json()["declaration"]
+        submitted = client.post(route + "/submit", json={"statement_digest": declaration["digest"]}, headers=headers)
+        assert submitted.json()["status"] == "submitted"

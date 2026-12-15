@@ -55,12 +55,6 @@ import java.time.format.DateTimeFormatter
 
 private val dueFormat = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Spanish)
 
-private enum class OutputChoice(val label: String, val value: String) {
-    REQUEST("Lo que pida en mi solicitud", "solicitado"),
-    PDF("Documento PDF", "pdf"),
-    WORD("Documento Word editable", "docx"),
-}
-
 @Composable
 internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () -> Unit, onTask: (MoodleTask) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -299,8 +293,6 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
     var profile by remember(owner) { mutableStateOf(owner?.let(vm::academicProfile)) }
     var editingProfile by rememberSaveable(owner) { mutableStateOf(false) }
     var generateAfterProfile by rememberSaveable(owner) { mutableStateOf(false) }
-    var formatIndex by rememberSaveable(tutor.task.id) { mutableStateOf(0) }
-    val format = OutputChoice.entries[formatIndex]
     var request by rememberSaveable(tutor.task.id) { mutableStateOf("") }
     var descriptionOpen by rememberSaveable(tutor.task.id) { mutableStateOf(false) }
     val status = tutor.quota
@@ -332,9 +324,8 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
             Text(if (profile == null) "Configurar perfil académico" else "Editar perfil académico")
         }
         OutlinedTextField(request, { request = it.take(4_000) }, label = { Text("¿Qué necesitas para esta tarea?") },
-            supportingText = { Text("Indica el trabajo, los requisitos y el formato que quieras usar.") },
-            enabled = allowed, modifier = Modifier.fillMaxWidth(), maxLines = 6)
-        ChoiceField("Formato de entrega", format.label, OutputChoice.entries.map { it.label }, { formatIndex = it })
+            supportingText = { Text("Puedes escribir «Quiero un PowerPoint de seis diapositivas» o pedir un PDF, Excel, Word u otro archivo para la tarea.") },
+            enabled = allowed, modifier = Modifier.fillMaxWidth().testTag("tutor_request"), maxLines = 6)
         OutlinedButton({ vm.tutorAnswer("orientar", request) }, enabled = allowed) {
             Text("Explicar la tarea")
         }
@@ -342,7 +333,7 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
             if (owner != null && profile == null) {
                 generateAfterProfile = true
                 editingProfile = true
-            } else vm.tutorAnswer("generar", request, format.value)
+            } else vm.tutorAnswer("generar", request)
         }, enabled = allowed, modifier = Modifier.fillMaxWidth()) {
             Text("Generar entrega")
         }
@@ -359,7 +350,7 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
             vm.saveAcademicProfile(owner, updated)
             profile = updated
             editingProfile = false
-            if (generateAfterProfile) vm.tutorAnswer("generar", request, format.value)
+            if (generateAfterProfile) vm.tutorAnswer("generar", request)
             generateAfterProfile = false
         }
     }

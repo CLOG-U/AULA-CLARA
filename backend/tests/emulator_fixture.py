@@ -9,6 +9,7 @@ from aulaclara.api import create_app
 from aulaclara.moodle import Moodle, MoodleError
 from aulaclara.moodle_mobile import Assignment, Course, Identity, MoodleMobile, Snapshot
 from aulaclara.tutor import Tutor, TutorOutput, WorkFile
+from aulaclara.tutor_office import Formula, Sheet, Slide
 
 SITE = "https://moodle.example.com"
 
@@ -103,8 +104,17 @@ class FixtureTutor(Tutor):
         if "ajeno" in request:
             return None
         if mode == "generar":
-            if "PPTX" in request:
+            if "PSD" in request:
                 return TutorOutput("Puedo generar el guion como Word o texto editable.", kind="message")
+            if output_format == "solicitado" and "PowerPoint" in request:
+                return TutorOutput("Presentación del ciclo del agua", kind="pptx", slides=(
+                    Slide("El ciclo del agua", ("Evaporación", "Condensación"), "Usa el dibujo de la consigna."),
+                    Slide("Precipitación", ("Retorno del agua a la superficie",)),
+                ))
+            if output_format == "solicitado" and "Excel" in request:
+                return TutorOutput("Registro de observaciones", kind="xlsx", sheets=(
+                    Sheet("Observaciones", ("Día", "Medición"), ((1, 4.5), (2, 7), ("Total", Formula("=SUM(B2:B3)")))),
+                ))
             if output_format == "docx":
                 return TutorOutput("Ciclo del agua", kind="docx")
             if output_format == "solicitado" and "proyecto web" in request:

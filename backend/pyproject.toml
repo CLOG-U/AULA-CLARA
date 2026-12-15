@@ -9,9 +9,11 @@ dependencies = [
     "fpdf2>=2.9,<3",
     "httpx>=0.28,<1",
     "moodle-homework-assignment==0.5.1",
+    "openpyxl>=3.1.5,<4",
     "psycopg[binary]>=3.2,<4",
     "pypdf>=7,<8",
     "python-docx>=1.2,<2",
+    "python-pptx>=1.0.2,<2",
     "sqlalchemy>=2.0,<3",
     "uvicorn>=0.40,<1",
 ]

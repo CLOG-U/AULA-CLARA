@@ -121,10 +121,10 @@ internal class MoodleApi(private val baseUrl: String) {
 
     suspend fun tutorAnswer(
         login: MoodleLogin, task: MoodleTask, mode: String, prompt: String,
-        outputFormat: String, profile: AcademicPreferences?,
+        profile: AcademicPreferences?,
     ): TutorStatus = TutorStatus.from(request("POST", "/v2/tutor/${task.id}",
         JSONObject().put("course_id", task.courseId).put("mode", mode).put("prompt", prompt)
-            .put("output_format", outputFormat).put("academic_profile", profile?.toJson()), login))
+            .put("output_format", "solicitado").put("academic_profile", profile?.toJson()), login))
 
     suspend fun logout(login: MoodleLogin) {
         request("POST", "/v1/auth/logout", login = login)
