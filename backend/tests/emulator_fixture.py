@@ -30,8 +30,7 @@ class FixtureMoodleMobile(MoodleMobile):
         self.submissions = {}
         self.uploads = 0
         self.interrupt_save = False
-        self.publish_on_refresh = False
-        self.snapshot_counts = {}
+        self.new_task_published = False
         self.quiz_attempts = {}
         self.quiz_grade_visible = True
         self.quiz_browser_only = False
@@ -42,9 +41,8 @@ class FixtureMoodleMobile(MoodleMobile):
 
     async def snapshot(self, token, user_id):
         now = datetime.now(timezone.utc)
-        self.snapshot_counts[user_id] = self.snapshot_counts.get(user_id, 0) + 1
         new_task = [Assignment(id=7, course_id=7, title="Nueva tarea de Moodle", status="pending")]
-        if not self.publish_on_refresh or self.snapshot_counts[user_id] < 2:
+        if not self.new_task_published:
             new_task = []
         return Snapshot(
             courses=[Course(id=7, name="Materia de prueba"), Course(id=8, name="Materia sin tareas"),
@@ -61,7 +59,7 @@ class FixtureMoodleMobile(MoodleMobile):
 
     async def assignment(self, token, course_id, assignment_id):
         expected_course = 9 if assignment_id == 5 else 7
-        if assignment_id not in range(1, 8 if self.publish_on_refresh else 7) or course_id != expected_course:
+        if assignment_id not in range(1, 8 if self.new_task_published else 7) or course_id != expected_course:
             raise MoodleError(404, "La tarea no está disponible en tu cuenta de Moodle.")
         task = {"name": f"Actividad de prueba {assignment_id}", "cmid": 40 + assignment_id,
                 "intro": "Explica el ciclo del agua.", "requiresubmissionstatement": 1,
@@ -215,8 +213,11 @@ def fixture_app(database_url: str, tutor: FixtureTutor | None = None, mobile: Fi
 
 def app():
     mobile = FixtureMoodleMobile(SITE)
-    mobile.publish_on_refresh = True
     application = fixture_app(os.environ["DATABASE_URL"], mobile=mobile)
+
+    @application.post("/fixture/publish-task", status_code=204)
+    def publish_task():
+        mobile.new_task_published = True
 
     @application.get("/latest-android.json")
     def latest_android():

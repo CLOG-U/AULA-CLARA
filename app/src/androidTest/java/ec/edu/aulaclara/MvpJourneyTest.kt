@@ -17,8 +17,11 @@ import ec.edu.aulaclara.data.remote.MOODLE_CALLBACK
 import ec.edu.aulaclara.data.remote.MoodleApi
 import ec.edu.aulaclara.data.remote.MoodleSessionStore
 import ec.edu.aulaclara.di.AulaClaraApplication
+import java.net.HttpURLConnection
+import java.net.URI
 import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -135,6 +138,7 @@ class MvpJourneyTest {
         ui.onNodeWithText("Vencida de otra materia").assertDoesNotExist()
         ui.onNodeWithText("Actividad de prueba 2").assertExists()
         ui.onNodeWithText("Nueva tarea de Moodle").assertDoesNotExist()
+        publishFixtureTask()
         ui.onNodeWithText("Actualizar Moodle").performScrollTo().performClick()
         awaitMoodleText("Nueva tarea de Moodle")
         clickTag("open_moodle_task_6")
@@ -200,6 +204,7 @@ class MvpJourneyTest {
         awaitMoodleText("Iniciar intento")
         ui.onNodeWithText("Iniciar intento").performScrollTo().performClick()
         awaitMoodleText("¿Cómo pasa el agua líquida a vapor?")
+        ui.onNodeWithText("Continuar esta página en Moodle").assertExists()
         ui.onNodeWithText("Sugerir respuestas con IA").performScrollTo().performClick()
         awaitMoodleText("Propuesta basada en la pregunta visible.")
         ui.onNodeWithText("Guardar y avanzar").performScrollTo().performClick()
@@ -209,6 +214,19 @@ class MvpJourneyTest {
         awaitMoodleText("¿Enviar el cuestionario?")
         ui.onNodeWithText("Confirmar envío").performClick()
         awaitMoodleText("Nota en Moodle 10 de 10")
+    }
+
+    private fun publishFixtureTask() {
+        val url = URI.create(BuildConfig.AULA_CLARA_API_URL).resolve("/fixture/publish-task").toURL()
+        val connection = url.openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 5_000
+            assertEquals(204, connection.responseCode)
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun awaitMoodleText(expected: String, substring: Boolean = false) {
