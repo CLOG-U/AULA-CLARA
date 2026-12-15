@@ -194,6 +194,21 @@ class MvpJourneyTest {
         awaitMoodleText("Quiero un Excel con las observaciones")
         ui.onNodeWithText(".pptx", substring = true).performScrollTo().performClick()
         awaitMoodleText("Diapositiva 2", substring = true)
+        ui.onNodeWithText("Volver a las tareas").performScrollTo().performClick()
+        awaitMoodleText("Cuestionario del agua")
+        clickTag("moodle_quiz_1")
+        awaitMoodleText("Iniciar intento")
+        ui.onNodeWithText("Iniciar intento").performScrollTo().performClick()
+        awaitMoodleText("¿Cómo pasa el agua líquida a vapor?")
+        ui.onNodeWithText("Sugerir respuestas con IA").performScrollTo().performClick()
+        awaitMoodleText("Propuesta basada en la pregunta visible.")
+        ui.onNodeWithText("Guardar y avanzar").performScrollTo().performClick()
+        awaitMoodleText("Página 2")
+        ui.onNodeWithTag("quiz_text_2").performScrollTo().performTextInput("Condensación")
+        ui.onNodeWithText("Revisar envío").performScrollTo().performClick()
+        awaitMoodleText("¿Enviar el cuestionario?")
+        ui.onNodeWithText("Confirmar envío").performClick()
+        awaitMoodleText("Nota en Moodle 10 de 10")
     }
 
     private fun awaitMoodleText(expected: String, substring: Boolean = false) {

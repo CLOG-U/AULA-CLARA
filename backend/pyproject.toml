@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.135,<1",
     "fpdf2>=2.9,<3",
     "httpx>=0.28,<1",
+    "lxml>=5,<7",
     "moodle-homework-assignment==0.5.1",
     "openpyxl>=3.1.5,<4",
     "psycopg[binary]>=3.2,<4",

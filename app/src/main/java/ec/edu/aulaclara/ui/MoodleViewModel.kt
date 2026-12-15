@@ -17,9 +17,12 @@ import ec.edu.aulaclara.data.remote.MoodleAttachment
 import ec.edu.aulaclara.data.remote.MoodleCatalog
 import ec.edu.aulaclara.data.remote.MoodleDeclaration
 import ec.edu.aulaclara.data.remote.MoodleLogin
+import ec.edu.aulaclara.data.remote.MoodleQuiz
 import ec.edu.aulaclara.data.remote.MoodleReference
 import ec.edu.aulaclara.data.remote.MoodleSessionStore
 import ec.edu.aulaclara.data.remote.MoodleTask
+import ec.edu.aulaclara.data.remote.QuizAttempt
+import ec.edu.aulaclara.data.remote.QuizOverview
 import ec.edu.aulaclara.data.remote.TutorDocument
 import ec.edu.aulaclara.data.remote.TutorHistory
 import ec.edu.aulaclara.data.remote.TutorStatus
@@ -35,6 +38,20 @@ import java.io.IOException
 
 internal data class ArchivePreview(val file: MoodleAttachment, val entries: List<MoodleArchiveEntry>)
 internal data class DeliveryReview(val document: TutorDocument, val declaration: MoodleDeclaration?)
+
+internal data class QuizUi(
+    val quiz: MoodleQuiz,
+    val overview: QuizOverview? = null,
+    val attempt: QuizAttempt? = null,
+    val answers: Map<Int, List<String>> = emptyMap(),
+    val explanations: Map<Int, String> = emptyMap(),
+) {
+    val changed get() = attempt?.page?.questions?.any { it.slot in answers && answers[it.slot] != it.values } == true
+
+    fun withAttempt(value: QuizAttempt) = copy(attempt = value,
+        answers = value.page.questions.filter { it.kind in setOf("single", "multiple", "text") }
+            .associate { it.slot to it.values }, explanations = emptyMap())
+}
 
 private val pdfId = Regex("[0-9a-f]{32}")
 private val pdfHeader = "%PDF-".encodeToByteArray()
@@ -59,6 +76,7 @@ internal data class MoodleUiState(
     val busy: Boolean = false,
     val needsLogin: Boolean = false,
     val tutor: TutorUi? = null,
+    val quiz: QuizUi? = null,
     val error: String? = null,
     val notice: String? = null,
 )
@@ -180,6 +198,71 @@ internal class MoodleViewModel(
     }
 
     fun closeTutor() = mutableState.update { it.copy(tutor = null, error = null, notice = null) }
+
+    fun openQuiz(quiz: MoodleQuiz) {
+        if (state.value.busy) return
+        mutableState.update { it.copy(quiz = QuizUi(quiz), tutor = null, error = null, notice = null) }
+        perform { login ->
+            val overview = api.quizOverview(login, quiz)
+            updateQuiz(login, quiz) { it.copy(overview = overview) }
+        }
+    }
+
+    fun closeQuiz() = mutableState.update { it.copy(quiz = null, error = null, notice = null) }
+
+    fun startQuiz() {
+        val quiz = state.value.quiz?.quiz ?: return
+        perform { login ->
+            val attempt = api.startQuiz(login, quiz)
+            updateQuiz(login, quiz) { it.withAttempt(attempt) }
+        }
+    }
+
+    fun setQuizAnswer(slot: Int, values: List<String>) {
+        if (state.value.busy) return
+        mutableState.update { state -> state.copy(quiz = state.quiz?.let {
+            it.copy(answers = it.answers + (slot to values), explanations = it.explanations - slot)
+        }) }
+    }
+
+    fun suggestQuizAnswers() {
+        val current = state.value.quiz ?: return
+        val attempt = current.attempt ?: return
+        perform { login ->
+            val suggestions = api.quizSuggestions(login, current.quiz, attempt)
+            updateQuiz(login, current.quiz) { quiz ->
+                quiz.copy(answers = quiz.answers + suggestions.associate { it.slot to it.values },
+                    explanations = suggestions.associate { it.slot to it.reason })
+            }
+            if (viewingQuiz(login, current.quiz)) mutableState.update {
+                it.copy(notice = if (suggestions.isEmpty()) "La IA no encontró una respuesta con los datos de esta página."
+                    else "Revisa las sugerencias de la IA antes de guardar o enviar.")
+            }
+        }
+    }
+
+    fun saveQuiz(action: String, onSaved: () -> Unit = {}) {
+        val current = state.value.quiz ?: return
+        val attempt = current.attempt ?: return
+        perform { login ->
+            val result = api.editQuiz(login, current.quiz, attempt, action, current.answers)
+            updateQuiz(login, current.quiz) { quiz ->
+                result.overview?.let { QuizUi(current.quiz, it) } ?: quiz.withAttempt(attempt.copy(page = checkNotNull(result.page)))
+            }
+            if (viewingQuiz(login, current.quiz)) {
+                if (action == "save") mutableState.update { it.copy(notice = "Respuestas guardadas en Moodle.") }
+                onSaved()
+            }
+        }
+    }
+
+    private fun viewingQuiz(login: MoodleLogin, quiz: MoodleQuiz): Boolean =
+        agenda.value.session?.institutionalId == login.profile.id &&
+            state.value.quiz?.quiz?.let { it.id == quiz.id && it.courseId == quiz.courseId } == true
+
+    private fun updateQuiz(login: MoodleLogin, quiz: MoodleQuiz, update: (QuizUi) -> QuizUi) {
+        if (viewingQuiz(login, quiz)) mutableState.update { state -> state.copy(quiz = state.quiz?.let(update)) }
+    }
 
     fun closePreview() = mutableState.update { it.copy(tutor = it.tutor?.copy(preview = null)) }
 

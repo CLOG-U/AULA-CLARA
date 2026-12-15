@@ -17,6 +17,7 @@ import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import ec.edu.aulaclara.data.AgendaRepository
 import ec.edu.aulaclara.data.remote.MoodleCatalog
+import ec.edu.aulaclara.data.remote.MoodleQuiz
 import ec.edu.aulaclara.data.remote.MoodleTask
 import ec.edu.aulaclara.di.AulaClaraApplication
 import kotlinx.coroutines.delay
@@ -56,6 +57,7 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
         val newDelivery: () -> Unit = { nav.navigate("delivery/new") }
         val openMoodleCourse: (Long) -> Unit = { nav.navigate("moodle/course/$it") }
         val openMoodleTask: (MoodleTask) -> Unit = { nav.navigate("moodle/task/${it.courseId}/${it.id}") }
+        val openMoodleQuiz: (MoodleQuiz) -> Unit = { nav.navigate("moodle/quiz/${it.courseId}/${it.id}") }
         fun subjectRoute(id: Long?) = if (id == null) "subject/new" else "subject/edit/$id"
         fun typeRoute(id: Long?) = if (id == null) "type/new" else "type/edit/$id"
         fun replaceStack(destination: String) {
@@ -168,11 +170,19 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
                     }
                 }
                 composable("moodle") {
-                    MoodleRoute(moodle, onInstitutionalLogin, back, openMoodleTask)
+                    MoodleRoute(moodle, onInstitutionalLogin, back, openMoodleTask, openMoodleQuiz)
                 }
                 composable("moodle/course/{courseId}", arguments = listOf(navArgument("courseId") { type = NavType.LongType })) { e ->
                     val courseId = e.arguments?.getLong("courseId")
-                    MoodleCourseScreen(importedCourses.find { it.course.id == courseId }, moodleState, moodle::sync, back, openMoodleTask)
+                    MoodleCourseScreen(importedCourses.find { it.course.id == courseId }, moodleState, moodle::sync, back, openMoodleTask, openMoodleQuiz)
+                }
+                composable("moodle/quiz/{courseId}/{quizId}", arguments = listOf(
+                    navArgument("courseId") { type = NavType.LongType }, navArgument("quizId") { type = NavType.LongType },
+                )) { e ->
+                    val courseId = e.arguments?.getLong("courseId")
+                    val quizId = e.arguments?.getLong("quizId")
+                    val quiz = importedCourses.find { it.course.id == courseId }?.quizzes?.find { it.id == quizId }
+                    QuizRoute(quiz, moodle, back, onInstitutionalLogin)
                 }
                 composable("moodle/task/{courseId}/{taskId}", arguments = listOf(
                     navArgument("courseId") { type = NavType.LongType }, navArgument("taskId") { type = NavType.LongType },

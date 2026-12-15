@@ -4,6 +4,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import Callable, TypeVar
 
 import httpx
 
@@ -123,7 +124,7 @@ class TutorOutput:
     sheets: tuple[Sheet, ...] = ()
 
 
-def read_answer(data: dict, output_format: str = "pdf") -> TutorOutput | None:
+def read_json_reply(data: dict) -> dict | None:
     if not isinstance(data, dict):
         raise TutorUnavailable("invalid_response")
     if data.get("status") == "incomplete":
@@ -142,6 +143,18 @@ def read_answer(data: dict, output_format: str = "pdf") -> TutorOutput | None:
         if not pieces and any(part.get("type") == "refusal" for part in content):
             return None
         answer = json.loads("".join(pieces))
+        if not isinstance(answer, dict):
+            raise ValueError("Invalid reply")
+        return answer
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise TutorUnavailable("invalid_response") from None
+
+
+def read_answer(data: dict, output_format: str = "pdf") -> TutorOutput | None:
+    answer = read_json_reply(data)
+    if answer is None:
+        return None
+    try:
         if type(answer.get("allowed")) is not bool or not isinstance(answer.get("answer"), str):
             raise ValueError("Invalid structured answer")
         text = answer["answer"].strip()
@@ -201,6 +214,9 @@ def reply_schema(mode: str, output_format: str) -> dict:
     return json_object(properties)
 
 
+Reply = TypeVar("Reply")
+
+
 class Tutor:
     def __init__(self, key: str, model: str):
         self.key = key
@@ -215,11 +231,15 @@ class Tutor:
                       "ejemplos_del_estudiante": references or [], "nombre_institucional": student_name,
                       "perfil_academico": academic_profile, "formato": output_format,
                       "historial_de_la_tarea": history or []}
+        return await self.complete_structured(TUTOR_RULES, input_data, "respuesta_tutor", reply_schema(mode, output_format),
+                                              mode, lambda data: read_answer(data, output_format if mode == "generar" else "pdf"))
+
+    async def complete_structured(self, instructions: str, input_data: dict, name: str, schema: dict,
+                                  mode: str, read: Callable[[dict], Reply]) -> Reply:
         payload = {
-            "model": self.model, "instructions": TUTOR_RULES,
+            "model": self.model, "instructions": instructions,
             "input": json.dumps(input_data, ensure_ascii=False), "store": False,
-            "text": {"format": {"type": "json_schema", "name": "respuesta_tutor", "strict": True,
-                                "schema": reply_schema(mode, output_format)}},
+            "text": {"format": {"type": "json_schema", "name": name, "strict": True, "schema": schema}},
         }
         if self.model.startswith("gpt-6-luna"):
             payload["reasoning"] = {"effort": "low"}
@@ -240,7 +260,7 @@ class Tutor:
                                 data = response.json()
                             except ValueError:
                                 raise TutorUnavailable("invalid_response", response.status_code) from None
-                            return read_answer(data, output_format if mode == "generar" else "pdf")
+                            return read(data)
                         except TutorUnavailable as error:
                             self.log_failure(error, mode, attempt)
                             if error.reason not in {"output_limit", "invalid_response"} or attempt == len(budgets):

@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ec.edu.aulaclara.data.remote.AcademicPreferences
 import ec.edu.aulaclara.data.remote.ImportedMoodleCourse
 import ec.edu.aulaclara.data.remote.MoodleCatalog
+import ec.edu.aulaclara.data.remote.MoodleQuiz
 import ec.edu.aulaclara.data.remote.MoodleTask
 import ec.edu.aulaclara.data.remote.TutorDocument
 import java.time.OffsetDateTime
@@ -58,7 +59,8 @@ import java.time.format.DateTimeFormatter
 private val dueFormat = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Spanish)
 
 @Composable
-internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () -> Unit, onTask: (MoodleTask) -> Unit) {
+internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () -> Unit, onTask: (MoodleTask) -> Unit,
+                         onQuiz: (MoodleQuiz) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val agenda by vm.agenda.collectAsStateWithLifecycle()
     val account = agenda.session?.institutionalId
@@ -86,6 +88,7 @@ internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () ->
         state.error?.let { InfoBox(it, error = true) }
         if (catalog == null) return@PageColumn
         if (catalog.incomplete) InfoBox("Moodle devolvió datos parciales. Se conservan las últimas tareas sincronizadas.")
+        if (catalog.incompleteQuizzes) InfoBox("Moodle no devolvió todos los cuestionarios de tus materias.")
         if (selecting) {
             ImportEditor(catalog, state.busy) { courses ->
                 vm.saveSelection(courses)
@@ -102,6 +105,7 @@ internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () ->
                 val tasks = courses.flatMap { it.tasks }
                 if (tasks.isEmpty()) InfoBox("Moodle todavía no muestra tareas en estas materias.")
                 PendingTasks(tasks, courses.associate { it.course.id to it.course.name }, onTask)
+                QuizCards(courses.flatMap { it.quizzes }, onQuiz)
             }
         }
     }
@@ -109,7 +113,7 @@ internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () ->
 
 @Composable
 internal fun MoodleCourseScreen(selection: ImportedMoodleCourse?, state: MoodleUiState, onRefresh: () -> Unit,
-                                onBack: () -> Unit, onTask: (MoodleTask) -> Unit) {
+                                onBack: () -> Unit, onTask: (MoodleTask) -> Unit, onQuiz: (MoodleQuiz) -> Unit) {
     ScreenFrame("Materia de Moodle", onBack) { padding ->
         PageColumn(Modifier.padding(padding)) {
             if (selection != null) PageTitle(selection.course.name)
@@ -120,6 +124,7 @@ internal fun MoodleCourseScreen(selection: ImportedMoodleCourse?, state: MoodleU
                 InfoBox("Esta materia ya no está en tu agenda.")
             } else {
                 if (selection.tasks.isEmpty()) InfoBox("Moodle todavía no muestra tareas en esta materia.")
+                QuizCards(selection.quizzes, onQuiz)
                 PendingTasks(selection.tasks, emptyMap(), onTask)
             }
         }

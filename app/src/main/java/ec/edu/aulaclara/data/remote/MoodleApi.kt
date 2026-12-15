@@ -26,7 +26,7 @@ internal data class MoodleTask(
     val pending get() = status == "pending" || status == "draft" || status == "untracked"
 }
 
-internal data class ImportedMoodleCourse(val course: MoodleCourse, val tasks: List<MoodleTask>)
+internal data class ImportedMoodleCourse(val course: MoodleCourse, val tasks: List<MoodleTask>, val quizzes: List<MoodleQuiz> = emptyList())
 
 internal class MoodleLogin(val profile: InstitutionalProfile, val token: String, val moodleToken: String)
 
@@ -127,6 +127,31 @@ internal class MoodleApi(private val baseUrl: String) {
     }
 
     suspend fun snapshot(login: MoodleLogin): JSONObject = request("GET", "/v2/moodle/snapshot", login = login)
+
+    private fun quizPath(quiz: MoodleQuiz) = "/v2/moodle/courses/${quiz.courseId}/quizzes/${quiz.id}"
+
+    suspend fun quizOverview(login: MoodleLogin, quiz: MoodleQuiz): QuizOverview =
+        QuizOverview.from(request("GET", quizPath(quiz), login = login))
+
+    suspend fun startQuiz(login: MoodleLogin, quiz: MoodleQuiz): QuizAttempt {
+        val data = request("POST", quizPath(quiz) + "/start", JSONObject(), login)
+        return QuizAttempt(data.getLong("attempt_id"), QuizPage.from(data.getJSONObject("page")), data.optLong("end_time").takeIf { it > 0 })
+    }
+
+    suspend fun editQuiz(login: MoodleLogin, quiz: MoodleQuiz, attempt: QuizAttempt, action: String,
+                         answers: Map<Int, List<String>>): QuizEditResult {
+        val values = JSONObject().apply { answers.forEach { (slot, value) -> put(slot.toString(), JSONArray(value)) } }
+        val body = attempt.page.toRequest().put("action", action).put("answers", values)
+        val data = request("POST", quizPath(quiz) + "/attempts/${attempt.id}/responses", body, login)
+        return QuizEditResult(data.optJSONObject("page")?.let(QuizPage::from), data.optJSONObject("overview")?.let(QuizOverview::from))
+    }
+
+    suspend fun quizSuggestions(login: MoodleLogin, quiz: MoodleQuiz, attempt: QuizAttempt): List<QuizSuggestion> {
+        val data = request("POST", quizPath(quiz) + "/attempts/${attempt.id}/suggestions", attempt.page.toRequest(), login)
+        return data.getJSONArray("suggestions").quizObjects().map {
+            QuizSuggestion(it.getInt("slot"), it.getJSONArray("values").quizStrings(), it.getString("reason"))
+        }
+    }
 
     suspend fun tutorDetails(login: MoodleLogin, task: MoodleTask): TutorDetails {
         val details = request("GET", "/v2/tutor/${task.id}?course_id=${task.courseId}&flexible=true", login = login)
@@ -249,7 +274,8 @@ internal class MoodleApi(private val baseUrl: String) {
                 connection.requestMethod = method
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 20_000
-                connection.readTimeout = if (method == "POST" && path.startsWith("/v2/tutor/")) 185_000 else 100_000
+                val usesAi = method == "POST" && (path.startsWith("/v2/tutor/") || path.endsWith("/suggestions"))
+                connection.readTimeout = if (usesAi) 185_000 else 100_000
                 connection.setRequestProperty("Accept", accept)
                 login?.let {
                     connection.setRequestProperty("Authorization", "Bearer ${it.token}")
@@ -283,11 +309,15 @@ internal class MoodleCatalog private constructor(private val data: JSONObject) {
             if (it.isNull("due_at")) null else OffsetDateTime.parse(it.getString("due_at")), it.getString("status"))
     }
     val incomplete = data.optBoolean("incomplete")
+    val incompleteQuizzes = data.optBoolean("incomplete_quizzes")
     val remaining = data.optInt("remaining", 3)
     val importedCourses = data.optJSONArray("imported_courses").ids()
     val selectedCourses by lazy {
         val tasksByCourse = tasks.groupBy { it.courseId }
-        courses.filter { it.id in importedCourses }.map { ImportedMoodleCourse(it, tasksByCourse[it.id].orEmpty()) }
+        val quizzesByCourse = data.optJSONArray("quizzes")?.quizObjects().orEmpty().map(MoodleQuiz::from).groupBy { it.courseId }
+        courses.filter { it.id in importedCourses }.map {
+            ImportedMoodleCourse(it, tasksByCourse[it.id].orEmpty(), quizzesByCourse[it.id].orEmpty())
+        }
     }
 
     fun updatedSelection(courses: Set<Long>): String =
@@ -324,6 +354,12 @@ internal class MoodleCatalog private constructor(private val data: JSONObject) {
                 data.put("courses", JSONArray(courses + oldCourses.filter { it.getLong("id") !in courseIds }))
                 data.put("tasks", JSONArray(refreshed + previousTasks.values.filter { it.getLong("id") !in taskIds }))
             } else data.put("tasks", JSONArray(refreshed))
+            if (data.optBoolean("incomplete_quizzes")) {
+                val available = data.optJSONArray("quizzes")?.quizObjects().orEmpty()
+                val ids = available.map { it.getLong("id") }.toSet()
+                val cached = previous?.data?.optJSONArray("quizzes")?.quizObjects().orEmpty()
+                data.put("quizzes", JSONArray(available + cached.filter { it.getLong("id") !in ids }))
+            }
             return MoodleCatalog(data).updatedSelection(previous?.importedCourses.orEmpty())
         }
     }

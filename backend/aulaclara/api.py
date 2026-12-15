@@ -18,7 +18,9 @@ from .institutional import InstitutionalAccounts
 from .moodle import Moodle, MoodleCredentials, MoodleError, TaskPreview
 from .moodle_delivery import check_file_submission, declaration, deliver_file
 from .moodle_mobile import Instructions, MoodleMobile, mobile_tool
+from .moodle_quiz import MoodleQuizzes
 from .openai_access import DEFAULT_MODEL, check_model_access
+from .quiz_routes import quiz_router
 from .tutor import Tutor, TutorUnavailable
 from .tutor_chat import ChatTask, TutorChat
 from .tutor_documents import TutorDocuments, file_type, public_document
@@ -100,6 +102,7 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
     chat = TutorChat(accounts, documents)
     references = TutorReferences(accounts)
     mobile = mobile_api or MoodleMobile(moodle.url)
+    quizzes = MoodleQuizzes(mobile)
     tutor = tutor_api or Tutor(openai_api_key, openai_model)
     rate_limit = RateLimit()
     password_slots = asyncio.Semaphore(3)
@@ -167,6 +170,13 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
     def moodle_http_error(error: MoodleError) -> HTTPException:
         return HTTPException(error.status, error.message)
 
+    def ai_available() -> bool:
+        return bool(tutor.key) and (tutor_api is not None or app.state.openai_access not in {
+            "missing_key", "invalid_key", "access_denied", "model_unavailable",
+        })
+
+    app.include_router(quiz_router(quizzes, chat, tutor, institutional_session, ai_available))
+
     @app.get("/health")
     def health():
         with accounts.engine.connect() as connection:
@@ -222,8 +232,9 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
             data = await mobile_tool(mobile, credential, "list_course_assignments", {"user_id": user})
         except MoodleError as error:
             raise moodle_http_error(error) from None
+        activities, incomplete_quizzes = await quizzes.list_for(credential, [course["id"] for course in data["courses"]])
         quota = await run_in_threadpool(institutional.tutor_status, owner)
-        return {**data, "remaining": quota["remaining"]}
+        return {**data, "remaining": quota["remaining"], "quizzes": activities, "incomplete_quizzes": incomplete_quizzes}
 
     @app.get("/v2/tutor/{assignment_id}")
     async def tutor_status(assignment_id: PositiveId, course_id: int | None = None, flexible: bool = False,
@@ -283,8 +294,7 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
     @app.post("/v2/tutor/{assignment_id}")
     async def tutor_answer(assignment_id: PositiveId, body: TutorMessage, session=Depends(institutional_session)):
         owner, credential, _ = session
-        if not tutor.key or (tutor_api is None and app.state.openai_access in
-                             {"missing_key", "invalid_key", "access_denied", "model_unavailable"}):
+        if not ai_available():
             raise HTTPException(503, "El tutor todavía no está disponible.")
         scope = ChatTask(owner, body.course_id, assignment_id)
         request = None

@@ -3,6 +3,8 @@
 import os
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+from html import escape
+import json
 from zipfile import ZipFile
 
 from aulaclara.api import create_app
@@ -30,6 +32,9 @@ class FixtureMoodleMobile(MoodleMobile):
         self.interrupt_save = False
         self.publish_on_refresh = False
         self.snapshot_counts = {}
+        self.quiz_attempts = {}
+        self.quiz_grade_visible = True
+        self.quiz_browser_only = False
 
     async def identity(self, token):
         return Identity(id=ord(token[0]), name="Estudiante Moodle", username="estudiante",
@@ -79,6 +84,8 @@ class FixtureMoodleMobile(MoodleMobile):
         return self.uploads
 
     async def request(self, token, function, **fields):
+        if function.startswith("mod_quiz_"):
+            return self.quiz_request(token, function, fields)
         key = (token, fields.get("assignid", fields.get("assignmentid")))
         if function == "mod_assign_get_submission_status":
             return {"lastattempt": {"canedit": True, "cansubmit": True, "locked": False,
@@ -96,6 +103,65 @@ class FixtureMoodleMobile(MoodleMobile):
             return []
         raise AssertionError(function)
 
+    def quiz_request(self, token, function, fields):
+        quiz = {"id": 1, "course": 7, "coursemodule": 75, "name": "Cuestionario del agua", "grade": 10,
+                "intro": "<p>Responde las preguntas sobre el ciclo del agua.</p>", "navmethod": "sequential",
+                "browsersecurity": "safebrowser" if self.quiz_browser_only else "-"}
+        attempt = self.quiz_attempts.get(token)
+        if function == "mod_quiz_get_quizzes_by_courses":
+            return {"quizzes": [quiz] if 7 in fields.values() else [], "warnings": []}
+        if function == "mod_quiz_get_user_attempts":
+            return {"attempts": [attempt] if attempt else []}
+        if function == "mod_quiz_get_quiz_access_information":
+            return {"canattempt": True, "preventaccessreasons": []}
+        if function == "mod_quiz_get_attempt_access_information":
+            return {"isfinished": bool(attempt and attempt["state"] == "finished"), "ispreflightcheckrequired": False,
+                    "preventnewattemptreasons": [], "endtime": 0}
+        if function == "mod_quiz_start_attempt":
+            assert attempt is None
+            new = {"id": 100 + len(self.quiz_attempts), "quiz": 1, "state": "inprogress", "attempt": 1, "currentpage": 0,
+                   "answers": {}, "sequence": 1}
+            self.quiz_attempts[token] = new
+            return {"attempt": new, "warnings": []}
+        if function == "mod_quiz_get_user_best_grade":
+            visible = self.quiz_grade_visible and attempt and attempt["state"] == "finished"
+            return {"hasgrade": bool(visible), **({"grade": 10} if visible else {})}
+        assert attempt and fields["attemptid"] == attempt["id"]
+        if function == "mod_quiz_get_attempt_data":
+            page = fields["page"]
+            slot = page + 1
+            prefix = f"q20:{slot}_"
+            sequence = f'<input type="hidden" name="{prefix}:sequencecheck" value="{attempt["sequence"]}">'
+            answer = attempt["answers"].get(prefix + "answer", "")
+            if page == 0:
+                options = "".join(f'<input type="radio" name="{prefix}answer" id="a{index}" value="{index}" '
+                                  f'{"checked" if answer == str(index) else ""}><label for="a{index}">{label}</label>'
+                                  for index, label in enumerate(("Precipitación", "Evaporación")))
+                contents = f'<div class="qtext">¿Cómo pasa el agua líquida a vapor?</div><div class="answer">{options}</div>'
+                kind = "multichoice"
+            else:
+                contents = (f'<div class="qtext">¿Cómo se llama el cambio de vapor a líquido?</div><div class="answer">'
+                            f'<input type="text" name="{prefix}answer" value="{escape(answer)}"></div>')
+                kind = "shortanswer"
+            return {"attempt": attempt, "nextpage": 1 if page == 0 else -1, "warnings": [], "questions": [
+                {"slot": slot, "questionnumber": str(slot), "type": kind, "html": f"<div>{sequence}{contents}</div>"},
+            ]}
+        if function == "mod_quiz_view_attempt":
+            attempt["currentpage"] = fields["page"]
+            return {"status": True}
+        if function in {"mod_quiz_save_attempt", "mod_quiz_process_attempt"}:
+            answers = {name: fields[key.replace("[name]", "[value]")] for key, name in fields.items() if key.endswith("[name]")}
+            slot = answers.pop("slots")
+            assert answers.pop(f"q20:{slot}_:sequencecheck") == str(attempt["sequence"])
+            attempt["answers"].update(answers)
+            attempt["sequence"] += 1
+            if function == "mod_quiz_process_attempt":
+                assert fields["finishattempt"] == 1
+                attempt["state"] = "finished"
+                return {"state": "finished", "warnings": []}
+            return {"status": True, "warnings": []}
+        raise AssertionError(function)
+
 
 class FixtureTutor(Tutor):
     def __init__(self):
@@ -103,6 +169,14 @@ class FixtureTutor(Tutor):
         self.requests = []
         self.profiles = []
         self.histories = []
+
+    async def complete_structured(self, instructions, input_data, name, schema, mode, read):
+        assert mode == "cuestionario" and name == "respuestas_cuestionario"
+        proposals = [{"slot": q["slot"], "values": ["1" if q["opciones"] else "Condensación"],
+                      "reason": "Propuesta basada en la pregunta visible."} for q in input_data["preguntas"]]
+        return read({"status": "completed", "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": json.dumps({"answers": proposals})}
+        ]}]})
 
     async def answer(self, task, mode, request, previous, *, references=None, student_name=None,
                      academic_profile=None, output_format="pdf", history=None):
