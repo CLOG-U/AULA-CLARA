@@ -32,7 +32,7 @@ class QuizPageRequest(BaseModel):
 
 class QuizEdit(QuizPageRequest):
     action: Literal["save", "next", "previous", "finish"]
-    answers: dict[int, Answer] = Field(max_length=100)
+    answers: dict[int, Answer] = Field(default_factory=dict, max_length=100)
 
 
 def suggestion_format() -> dict:
@@ -126,6 +126,8 @@ def quiz_router(quizzes: MoodleQuizzes, chat: TutorChat, tutor: Tutor, authentic
             if attempt["state"] == "finished" and body.action == "finish":
                 return {"overview": await quizzes.overview(token, quiz)}
             await quizzes.ensure_access(token, quiz, attempt)
+            if quiz.get("navmethod") == "sequential" and body.page != attempt.get("currentpage", 0):
+                raise MoodleError(409, "Moodle cambió la página del intento. Actualiza el intento para continuar.")
             page = await quizzes.page(token, quiz, attempt, body.page, expanded=expanded)
             if page.revision != body.revision:
                 raise MoodleError(409, "Moodle actualizó esta página. Reabre el intento para revisar las respuestas guardadas.")
@@ -139,17 +141,26 @@ def quiz_router(quizzes: MoodleQuizzes, chat: TutorChat, tutor: Tutor, authentic
                 return {"overview": await quizzes.overview(token, quiz)}
             number = {"save": page.index, "next": page.next_page, "previous": page.previous}[body.action]
             if number is None:
-                raise MoodleError(422, "Moodle no permite avanzar a esa página.")
-            saved = await quizzes.mobile.request(token, "mod_quiz_save_attempt", attemptid=attempt_id, **fields)
-            if not saved.get("status") or saved.get("warnings"):
-                raise MoodleError(502, "Moodle no confirmó el guardado de las respuestas.")
-            checked = await quizzes.page(token, quiz, attempt, page.index, expanded=expanded)
-            if not checked.saved(body.answers):
-                raise MoodleError(409, "Las respuestas guardadas en Moodle cambiaron. Reabre el intento para revisarlas.")
+                raise MoodleError(422, "Moodle no permite ir a esa página.")
+            checked = page
+            if body.answers:
+                if body.action == "save":
+                    saved = await quizzes.mobile.request(token, "mod_quiz_save_attempt", attemptid=attempt_id, **fields)
+                    if not saved.get("status") or saved.get("warnings"):
+                        raise MoodleError(502, "Moodle no confirmó el guardado de las respuestas.")
+                else:
+                    result = await quizzes.mobile.request(token, "mod_quiz_process_attempt", attemptid=attempt_id, finishattempt=0, **fields)
+                    if result.get("warnings") or result.get("state") not in {"inprogress", "finished", "overdue", "abandoned"}:
+                        raise MoodleError(502, "Moodle no confirmó el guardado de las respuestas.")
+                    if result["state"] != "inprogress":
+                        return {"overview": await quizzes.overview(token, quiz)}
+                checked = await quizzes.page(token, quiz, attempt, page.index, expanded=expanded)
+                if not checked.saved(body.answers):
+                    raise MoodleError(409, "Las respuestas guardadas en Moodle cambiaron. Actualiza el intento para revisarlas.")
             if number != page.index:
                 viewed = await quizzes.mobile.request(token, "mod_quiz_view_attempt", attemptid=attempt_id, page=number)
                 if not viewed.get("status") or viewed.get("warnings"):
-                    raise MoodleError(409, "Moodle guardó las respuestas. Reabre el intento para continuar.")
+                    raise MoodleError(409, "Moodle no confirmó el cambio de página. Actualiza el intento para continuar.")
                 checked = await quizzes.page(token, quiz, attempt, number, expanded=expanded)
             return {"page": checked.public()}
         except MoodleError as error:
@@ -167,7 +178,7 @@ def quiz_router(quizzes: MoodleQuizzes, chat: TutorChat, tutor: Tutor, authentic
             attempt = await quizzes.owned_attempt(token, quiz, attempt_id)
             await quizzes.ensure_access(token, quiz, attempt)
             page = await quizzes.page(token, quiz, attempt, body.page, expanded=expanded)
-            if not page.editable or page.revision != body.revision:
+            if page.revision != body.revision:
                 raise MoodleError(409, "Reabre la página vigente del cuestionario para pedir ayuda.")
             questions = [q for q in page.questions if q.can_suggest]
             if not questions:

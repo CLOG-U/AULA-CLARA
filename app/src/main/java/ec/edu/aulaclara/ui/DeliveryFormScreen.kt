@@ -99,10 +99,11 @@ internal fun DeliveryFormScreen(
 }
 
 @Composable
-fun ChoiceField(label: String, selected: String, choices: List<String>, onSelect: (Int) -> Unit, error: Boolean = false) {
+fun ChoiceField(label: String, selected: String, choices: List<String>, onSelect: (Int) -> Unit, error: Boolean = false,
+                modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(expanded, { expanded = it }) {
-        OutlinedTextField(selected, {}, Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(), readOnly = true,
+        OutlinedTextField(selected, {}, modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(), readOnly = true,
             label = { Text(label) }, isError = error, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) })
         ExposedDropdownMenu(expanded, { expanded = false }) {
             choices.forEachIndexed { i, text -> DropdownMenuItem(text = { Text(text) }, onClick = { onSelect(i); expanded = false }) }

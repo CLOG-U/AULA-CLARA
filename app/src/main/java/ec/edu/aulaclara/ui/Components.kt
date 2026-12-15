@@ -3,6 +3,7 @@ package ec.edu.aulaclara.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -31,9 +32,9 @@ fun shortDate(date: LocalDateTime): String = date.format(DateTimeFormatter.ofPat
 fun fullDate(date: LocalDateTime): String = date.format(DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", Spanish)).replaceFirstChar { it.titlecase(Spanish) }
 
 @Composable
-fun PageColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun PageColumn(modifier: Modifier = Modifier, scrollState: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+        Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().verticalScroll(scrollState)
             .padding(horizontal = 24.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(20.dp), content = content)
     }
 }

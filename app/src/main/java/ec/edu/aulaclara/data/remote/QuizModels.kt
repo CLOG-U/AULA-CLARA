@@ -59,6 +59,9 @@ internal data class QuizQuestion(
     val answerable get() = kind in setOf("single", "multiple", "text", "essay", "matching", "numeric_unit")
     val canSuggest get() = answerable && images.isEmpty() && options.none { it.images.isNotEmpty() }
 
+    fun isPending(answers: List<String>): Boolean = kind == "external" || kind == "blocked" ||
+        (answerable && (answers.isEmpty() || answers.any(String::isBlank)))
+
     companion object {
         fun from(data: JSONObject) = QuizQuestion(data.getInt("slot"), data.getString("number"), data.getString("text"),
             data.getString("kind"), data.quizOptions(), data.getJSONArray("values").quizStrings(),
@@ -67,8 +70,8 @@ internal data class QuizQuestion(
 }
 
 internal data class QuizPage(
-    val index: Int, val next: Int?, val previous: Int?, val editable: Boolean, val revision: String, val questions: List<QuizQuestion>,
-    val attemptUrl: String,
+    val index: Int, val next: Int?, val previous: Int?, val revision: String, val questions: List<QuizQuestion>,
+    val attemptUrl: String, val sequential: Boolean,
 ) {
     fun toRequest() = JSONObject().put("page", index).put("revision", revision)
 
@@ -76,8 +79,8 @@ internal data class QuizPage(
         fun from(data: JSONObject) = QuizPage(data.getInt("page"),
             if (data.isNull("next_page")) null else data.getInt("next_page"),
             if (data.isNull("previous_page")) null else data.getInt("previous_page"),
-            data.getBoolean("editable"), data.getString("revision"), data.getJSONArray("questions").quizObjects().map(QuizQuestion::from),
-            data.optString("attempt_url"))
+            data.getString("revision"), data.getJSONArray("questions").quizObjects().map(QuizQuestion::from),
+            data.optString("attempt_url"), data.optBoolean("sequential"))
     }
 }
 

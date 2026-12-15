@@ -136,6 +136,72 @@ def test_quiz_matching_image_and_browser_refresh_use_the_same_attempt(tmp_path):
         assert len(mobile.quiz_attempts) == 1
 
 
+def test_quiz_can_skip_pages_and_save_only_answered_rows(tmp_path):
+    mobile = FixtureMoodleMobile(SITE)
+    mobile.quiz_matching_page = True
+    with TestClient(fixture_app(f"sqlite:///{tmp_path / 'accounts.db'}", mobile=mobile)) as client:
+        _, headers = finish_login(client, launch_login(client))
+        start = client.post(QUIZ + "/start?expanded=true", headers=headers).json()
+        attempt = mobile.quiz_attempts[headers["X-Moodle-Token"]]
+        route = f"{QUIZ}/attempts/{start['attempt_id']}/responses?expanded=true"
+
+        def edit(page, action, **values):
+            return client.post(route, headers=headers, json=page_body(page, action=action, **values))
+
+        second = edit(start["page"], "next").json()["page"]
+        assert second["page"] == 1 and not second["sequential"]
+        assert attempt["sequence"] == 1 and not attempt["answers"]
+        assert [q["kind"] for q in second["questions"]] == ["matching", "external"]
+        question = second["questions"][0]
+        assert [field["label"] for field in question["selectors"]] == ["Lluvia", "Vapor", "Nubes", "Escorrentía", "Infiltración", "Acumulación"]
+        assert question["values"] == [""] * 6
+        assert edit(second, "next", answers={"4": ["0"]}).status_code == 422
+        picked = ["0", "", "2", "", "", ""]
+        third = edit(second, "next", answers={"2": picked}).json()["page"]
+        assert third["page"] == 2
+        assert attempt["answers"]["q20:2_sub0"] == "1" and attempt["answers"]["q20:2_sub1"] == "0"
+        second = edit(third, "previous").json()["page"]
+        assert second["questions"][0]["values"] == picked
+        again = edit(second, "next").json()["page"]
+        assert again["page"] == 2
+        assert attempt["sequence"] == 2
+        finished = edit(again, "finish").json()["overview"]
+        assert finished["state"] == "finished" and attempt["answers"]["q20:2_sub2"] == "3"
+        assert "q20:3_answer" not in attempt["answers"]
+
+
+def test_sequential_quiz_can_advance_blank_but_cannot_reopen_the_prior_page(tmp_path):
+    mobile = FixtureMoodleMobile(SITE)
+    with TestClient(fixture_app(f"sqlite:///{tmp_path / 'accounts.db'}", mobile=mobile)) as client:
+        _, headers = finish_login(client, launch_login(client))
+        start = client.post(QUIZ + "/start?expanded=true", headers=headers).json()
+        route = f"{QUIZ}/attempts/{start['attempt_id']}/responses?expanded=true"
+        page = start["page"]
+        assert page["sequential"]
+        advanced = client.post(route, headers=headers, json=page_body(page, action="next"))
+        assert advanced.status_code == 200, advanced.text
+        second = advanced.json()["page"]
+        assert second["page"] == 1 and second["previous_page"] is None
+        assert client.post(route, headers=headers, json=page_body(second, action="previous")).status_code == 422
+        assert client.post(route, headers=headers, json=page_body(page, action="save", answers={"1": ["1"]})).status_code == 409
+        assert not mobile.quiz_attempts[headers["X-Moodle-Token"]]["answers"]
+
+
+def test_moodle_match_variant_uses_the_question_counter_and_only_matching_controls():
+    markup = ('<div class="qtext">Relaciona los elementos.</div><table class="answer">'
+              '<tr><th>Primer elemento</th><td><select name="q20:2_sub0">'
+              '<option value="0" disabled>Elegir</option><option value="4" selected>A</option></select></td></tr></table>'
+              '<select name="navigation"><option value="1">Página anterior</option></select>')
+    raw = {"slot": 2, "type": "randomsamatch", "sequencecheck": 7, "blockedbyprevious": "0", "html": markup}
+    question = read_question(raw, SITE, True)
+    assert question.kind == "matching" and question.selectors[0].label == "Primer elemento"
+    assert question.current == ("0",)
+    assert question.response([""]) == {"q20:2_:sequencecheck": "7", "q20:2_sub0": "0"}
+    assert read_question({**raw, "blockedbyprevious": True}, SITE, True).kind == "blocked"
+    assert read_question({**raw, "type": "ordering"}, SITE, True).kind == "external"
+    assert read_question({**raw, "html": markup.replace('<select name="q20:2_sub0"', '<select disabled name="q20:2_sub0"')}, SITE, True).kind == "external"
+
+
 def test_essay_preserves_saved_html_and_encodes_new_text():
     previous = "<p>Mi respuesta original</p>"
     markup = ('<div class="qtext">Explica el ciclo.</div><input type="hidden" name="q20:4_:sequencecheck" value="1">'

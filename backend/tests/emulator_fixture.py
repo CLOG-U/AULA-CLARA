@@ -34,6 +34,7 @@ class FixtureMoodleMobile(MoodleMobile):
         self.quiz_attempts = {}
         self.quiz_grade_visible = True
         self.quiz_browser_only = False
+        self.quiz_matching_page = False
 
     async def identity(self, token):
         return Identity(id=ord(token[0]), name="Estudiante Moodle", username="estudiante",
@@ -103,7 +104,8 @@ class FixtureMoodleMobile(MoodleMobile):
 
     def quiz_request(self, token, function, fields):
         quiz = {"id": 1, "course": 7, "coursemodule": 75, "name": "Cuestionario del agua", "grade": 10,
-                "intro": "<p>Responde las preguntas sobre el ciclo del agua.</p>", "navmethod": "sequential",
+                "intro": "<p>Responde las preguntas sobre el ciclo del agua.</p>",
+                "navmethod": "free" if self.quiz_matching_page else "sequential",
                 "browsersecurity": "safebrowser" if self.quiz_browser_only else "-"}
         attempt = self.quiz_attempts.get(token)
         if function == "mod_quiz_get_quizzes_by_courses":
@@ -137,6 +139,10 @@ class FixtureMoodleMobile(MoodleMobile):
                                   for index, label in enumerate(("Precipitación", "Evaporación")))
                 contents = f'<div class="qtext">¿Cómo pasa el agua líquida a vapor?</div><div class="answer">{options}</div>'
                 kind = "multichoice"
+            elif page == 1 and self.quiz_matching_page:
+                questions = [matching_question(attempt), {"slot": 4, "questionnumber": "3", "type": "ordering",
+                             "html": '<div class="qtext">Ordena las etapas en Moodle.</div>'}]
+                return {"attempt": attempt, "nextpage": 2, "warnings": [], "questions": questions}
             else:
                 contents = (f'<div class="qtext">¿Cómo se llama el cambio de vapor a líquido?</div><div class="answer">'
                             f'<input type="text" name="{prefix}answer" value="{escape(answer)}"></div>')
@@ -145,20 +151,39 @@ class FixtureMoodleMobile(MoodleMobile):
                 {"slot": slot, "questionnumber": str(slot), "type": kind, "html": f"<div>{sequence}{contents}</div>"},
             ]}
         if function == "mod_quiz_view_attempt":
+            if quiz["navmethod"] == "sequential" and fields["page"] not in {attempt["currentpage"], attempt["currentpage"] + 1}:
+                raise MoodleError(409, "Moodle no permite cambiar a esa página.")
             attempt["currentpage"] = fields["page"]
             return {"status": True}
         if function in {"mod_quiz_save_attempt", "mod_quiz_process_attempt"}:
             answers = {name: fields[key.replace("[name]", "[value]")] for key, name in fields.items() if key.endswith("[name]")}
-            slot = answers.pop("slots")
-            assert answers.pop(f"q20:{slot}_:sequencecheck") == str(attempt["sequence"])
+            slots = answers.pop("slots")
+            for slot in slots.split(",") if slots else ():
+                assert answers.pop(f"q20:{slot}_:sequencecheck") == str(attempt["sequence"])
             attempt["answers"].update(answers)
-            attempt["sequence"] += 1
+            if slots:
+                attempt["sequence"] += 1
             if function == "mod_quiz_process_attempt":
-                assert fields["finishattempt"] == 1
-                attempt["state"] = "finished"
-                return {"state": "finished", "warnings": []}
+                if fields["finishattempt"]:
+                    attempt["state"] = "finished"
+                return {"state": attempt["state"], "warnings": []}
             return {"status": True, "warnings": []}
         raise AssertionError(function)
+
+
+def matching_question(attempt):
+    rows = []
+    choices = ("Elegir…", "Primera etapa", "Segunda etapa", "Tercera etapa")
+    for index, label in enumerate(("Lluvia", "Vapor", "Nubes", "Escorrentía", "Infiltración", "Acumulación")):
+        name = f"q20:2_sub{index}"
+        saved = attempt["answers"].get(name, "0")
+        options = "".join(f'<option value="{i}" {"selected" if str(i) == saved else ""}>{choice}</option>'
+                          for i, choice in enumerate(choices))
+        rows.append(f'<tr><td id="{name}_itemtext">{label}</td><td><select name="{name}" '
+                    f'aria-describedby="q20:2_qtext {name}_itemtext">{options}</select></td></tr>')
+    return {"slot": 2, "questionnumber": "2", "type": "match", "sequencecheck": attempt["sequence"],
+            "blockedbyprevious": "0", "html": ('<div class="qtext" id="q20:2_qtext">Relaciona cada elemento con su etapa.</div>'
+                f'<div class="ablock"><table class="answer"><tbody>{"".join(rows)}</tbody></table></div>')}
 
 
 class FixtureTutor(Tutor):
@@ -213,6 +238,7 @@ def fixture_app(database_url: str, tutor: FixtureTutor | None = None, mobile: Fi
 
 def app():
     mobile = FixtureMoodleMobile(SITE)
+    mobile.quiz_matching_page = True
     application = fixture_app(os.environ["DATABASE_URL"], mobile=mobile)
 
     @application.post("/fixture/publish-task", status_code=204)

@@ -47,7 +47,10 @@ internal data class QuizUi(
     val answers: Map<Int, List<String>> = emptyMap(),
     val explanations: Map<Int, String> = emptyMap(),
 ) {
-    val changed get() = attempt?.page?.questions?.any { it.slot in answers && answers[it.slot] != it.values } == true
+    val changedAnswers = attempt?.page?.questions.orEmpty().mapNotNull { question ->
+        answers[question.slot]?.takeIf { question.answerable && it != question.values }?.let { question.slot to it }
+    }.toMap()
+    val changed = changedAnswers.isNotEmpty()
 
     fun withAttempt(value: QuizAttempt) = copy(attempt = value,
         answers = value.page.questions.filter { it.answerable }
@@ -272,7 +275,7 @@ internal class MoodleViewModel(
         val current = state.value.quiz ?: return
         val attempt = current.attempt ?: return
         perform { login ->
-            val result = api.editQuiz(login, current.quiz, attempt, action, current.answers)
+            val result = api.editQuiz(login, current.quiz, attempt, action, current.changedAnswers)
             updateQuiz(login, current.quiz) { quiz ->
                 result.overview?.let { QuizUi(current.quiz, it) } ?: quiz.withAttempt(attempt.copy(page = checkNotNull(result.page)))
             }
