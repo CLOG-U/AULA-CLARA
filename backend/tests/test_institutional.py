@@ -1,12 +1,15 @@
 import asyncio
 from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from hashlib import md5
+from threading import Event
 
 from fastapi.testclient import TestClient
 
 from emulator_fixture import FixtureTutor, SITE, fixture_app, fixture_archive
 from aulaclara.moodle_mobile import MoodleMobile
+from aulaclara.tutor import TutorUnavailable
 
 
 def launch_login(client, char="A"):
@@ -71,6 +74,63 @@ def test_tutor_quota_is_per_account_across_courses_and_restarts(tmp_path):
         assert "ciclo del agua" in off_topic.json()["last_answer"]
         _, other_headers = finish_login(client, launch_login(client, "B"))
         assert client.get("/v2/tutor/4", headers=other_headers).json()["remaining"] == 3
+
+
+def test_chat_validates_before_activation_and_keeps_history_private_to_the_task(tmp_path):
+    tutor = FixtureTutor()
+    database = f"sqlite:///{tmp_path / 'accounts.db'}"
+    with TestClient(fixture_app(database, tutor)) as client:
+        _, headers = finish_login(client, launch_login(client))
+        body = {"course_id": 7, "mode": "orientar"}
+        denied = client.post("/v2/tutor/1", json={**body, "prompt": "pedido ajeno"}, headers=headers).json()
+        assert denied["remaining"] == 3 and not denied["used"] and not denied["accepted"]
+        assert denied["turns"][0]["prompt"] == "pedido ajeno"
+        clarified = client.post("/v2/tutor/1", json={**body, "mode": "generar", "prompt": "Genera un PSD."}, headers=headers).json()
+        assert clarified["remaining"] == 3 and clarified["document"] is None
+        accepted = client.post("/v2/tutor/1", json={**body, "prompt": "Explica la evaporación."}, headers=headers).json()
+        assert accepted["used"] and accepted["remaining"] == 2
+        response = client.post("/v2/tutor/1", json={**body, "prompt": "Ahora explícame la condensación."}, headers=headers)
+        assert response.status_code == 200 and response.json()["remaining"] == 2
+        assert [item["peticion"] for item in tutor.histories[-1]] == ["Explica la evaporación."]
+        assert client.get("/v2/tutor/2/history?course_id=7", headers=headers).json()["turns"] == []
+        assert client.get("/v2/tutor/1/history?course_id=9", headers=headers).json()["turns"] == []
+        _, another = finish_login(client, launch_login(client, "B"))
+        assert client.get("/v2/tutor/1/history?course_id=7", headers=another).json()["turns"] == []
+
+    with TestClient(fixture_app(database)) as client:
+        _, headers = finish_login(client, launch_login(client))
+        data = client.get("/v2/tutor/1?course_id=7&flexible=true", headers=headers).json()
+        assert [turn["prompt"] for turn in data["history"]["turns"]] == [
+            "pedido ajeno", "Genera un PSD.", "Explica la evaporación.", "Ahora explícame la condensación.",
+        ]
+        assert data["used"] and data["remaining"] == 2
+
+
+def test_chat_does_not_spend_quota_during_verification_or_after_an_ai_failure(tmp_path):
+    entered, release = Event(), Event()
+
+    class PausedTutor(FixtureTutor):
+        async def answer(self, *args, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                await asyncio.to_thread(release.wait, 10)
+                raise TutorUnavailable("timeout")
+            return await super().answer(*args, **kwargs)
+
+    with TestClient(fixture_app(f"sqlite:///{tmp_path / 'accounts.db'}", PausedTutor())) as client:
+        _, headers = finish_login(client, launch_login(client))
+        body = {"course_id": 7, "mode": "orientar"}
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(client.post, "/v2/tutor/1", json=body, headers=headers)
+            try:
+                assert entered.wait(5)
+                assert client.get("/v2/tutor/1", headers=headers).json()["remaining"] == 3
+                assert client.post("/v2/tutor/2", json=body, headers=headers).status_code == 409
+            finally:
+                release.set()
+            assert pending.result().status_code == 502
+        assert client.get("/v2/tutor/1", headers=headers).json()["remaining"] == 3
+        assert client.post("/v2/tutor/1", json=body, headers=headers).json()["remaining"] == 2
 
 
 def test_zip_is_available_only_through_the_authorized_assignment_without_spending_a_slot(tmp_path):

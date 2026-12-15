@@ -63,12 +63,29 @@ internal data class TutorDocument(
 
 internal data class MoodleDeclaration(val text: String, val digest: String)
 
+internal data class TutorChatFile(val id: String, val name: String)
+
+internal data class TutorTurn(val id: Long, val prompt: String, val answer: String, val file: TutorChatFile?) {
+    companion object {
+        fun from(data: JSONObject) = TutorTurn(data.getLong("id"), data.getString("prompt"), data.getString("answer"),
+            data.optJSONObject("file")?.let { TutorChatFile(it.getString("id"), it.getString("filename")) })
+    }
+}
+
+internal data class TutorHistory(val turns: List<TutorTurn> = emptyList(), val before: Long? = null) {
+    companion object {
+        fun from(data: JSONObject) = TutorHistory(data.optJSONArray("turns")?.objects().orEmpty().map(TutorTurn::from),
+            if (data.isNull("before")) null else data.getLong("before"))
+    }
+}
+
 internal data class TutorDetails(
     val quota: TutorStatus,
     val attachments: List<MoodleAttachment>,
     val moodleUrl: String?,
     val references: List<MoodleReference>,
     val description: String,
+    val history: TutorHistory,
 )
 
 internal data class TutorStatus(
@@ -78,11 +95,13 @@ internal data class TutorStatus(
     val lastAnswer: String,
     val answer: String = "",
     val document: TutorDocument? = null,
+    val turns: List<TutorTurn> = emptyList(),
 ) {
     companion object {
         fun from(data: JSONObject) = TutorStatus(
             data.getInt("remaining"), data.optInt("task_limit", 3), data.getBoolean("used"),
             data.getString("last_answer"), data.optString("answer"), data.optJSONObject("document")?.let(TutorDocument::from),
+            data.optJSONArray("turns")?.objects().orEmpty().map(TutorTurn::from),
         )
     }
 }
@@ -116,7 +135,16 @@ internal class MoodleApi(private val baseUrl: String) {
         }
         return TutorDetails(TutorStatus.from(details), attachments,
             details.optString("moodle_url").takeUnless { details.isNull("moodle_url") || it.isBlank() },
-            details.optJSONArray("references")?.objects().orEmpty().map(MoodleReference::from), details.optString("description"))
+            details.optJSONArray("references")?.objects().orEmpty().map(MoodleReference::from), details.optString("description"),
+            details.optJSONObject("history")?.let(TutorHistory::from) ?: TutorHistory())
+    }
+
+    suspend fun tutorHistory(login: MoodleLogin, task: MoodleTask, before: Long): TutorHistory =
+        TutorHistory.from(request("GET", "/v2/tutor/${task.id}/history?course_id=${task.courseId}&before=$before", login = login))
+
+    suspend fun tutorDocument(login: MoodleLogin, task: MoodleTask, id: String): TutorDocument {
+        check(id.matches(attachmentIdPattern))
+        return TutorDocument.from(request("GET", assignmentPath(task) + "/documents/$id", login = login))
     }
 
     suspend fun tutorAnswer(
@@ -257,15 +285,14 @@ internal class MoodleCatalog private constructor(private val data: JSONObject) {
     val incomplete = data.optBoolean("incomplete")
     val remaining = data.optInt("remaining", 3)
     val importedCourses = data.optJSONArray("imported_courses").ids()
-    val importedTasks = data.optJSONArray("imported_tasks").ids()
     val selectedCourses by lazy {
-        val tasksByCourse = tasks.filter { it.id in importedTasks }.groupBy { it.courseId }
+        val tasksByCourse = tasks.groupBy { it.courseId }
         courses.filter { it.id in importedCourses }.map { ImportedMoodleCourse(it, tasksByCourse[it.id].orEmpty()) }
     }
 
-    fun updatedSelection(courses: Set<Long>, tasks: Set<Long>): String =
+    fun updatedSelection(courses: Set<Long>): String =
         JSONObject(data.toString()).put("imported_courses", JSONArray(courses.toList()))
-            .put("imported_tasks", JSONArray(tasks.toList())).toString()
+            .put("imported_tasks", JSONArray(tasks.filter { it.courseId in courses }.map { it.id })).toString()
 
     fun withRemaining(value: Int): String = JSONObject(data.toString()).put("remaining", value).toString()
 
@@ -297,8 +324,7 @@ internal class MoodleCatalog private constructor(private val data: JSONObject) {
                 data.put("courses", JSONArray(courses + oldCourses.filter { it.getLong("id") !in courseIds }))
                 data.put("tasks", JSONArray(refreshed + previousTasks.values.filter { it.getLong("id") !in taskIds }))
             } else data.put("tasks", JSONArray(refreshed))
-            return data.put("imported_courses", JSONArray(previous?.importedCourses.orEmpty().toList()))
-                .put("imported_tasks", JSONArray(previous?.importedTasks.orEmpty().toList())).toString()
+            return MoodleCatalog(data).updatedSelection(previous?.importedCourses.orEmpty())
         }
     }
 }

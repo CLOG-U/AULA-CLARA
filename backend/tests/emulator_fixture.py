@@ -28,6 +28,8 @@ class FixtureMoodleMobile(MoodleMobile):
         self.submissions = {}
         self.uploads = 0
         self.interrupt_save = False
+        self.publish_on_refresh = False
+        self.snapshot_counts = {}
 
     async def identity(self, token):
         return Identity(id=ord(token[0]), name="Estudiante Moodle", username="estudiante",
@@ -35,6 +37,10 @@ class FixtureMoodleMobile(MoodleMobile):
 
     async def snapshot(self, token, user_id):
         now = datetime.now(timezone.utc)
+        self.snapshot_counts[user_id] = self.snapshot_counts.get(user_id, 0) + 1
+        new_task = [Assignment(id=7, course_id=7, title="Nueva tarea de Moodle", status="pending")]
+        if not self.publish_on_refresh or self.snapshot_counts[user_id] < 2:
+            new_task = []
         return Snapshot(
             courses=[Course(id=7, name="Materia de prueba"), Course(id=8, name="Materia sin tareas"),
                      Course(id=9, name="Otra materia")],
@@ -45,12 +51,12 @@ class FixtureMoodleMobile(MoodleMobile):
                            due_at=now - timedelta(days=2)),
                 Assignment(id=6, course_id=7, title="Vencida de materia de prueba", status="pending",
                            due_at=now - timedelta(days=1)),
-            ],
+            ] + new_task,
         )
 
     async def assignment(self, token, course_id, assignment_id):
         expected_course = 9 if assignment_id == 5 else 7
-        if assignment_id not in range(1, 7) or course_id != expected_course:
+        if assignment_id not in range(1, 8 if self.publish_on_refresh else 7) or course_id != expected_course:
             raise MoodleError(404, "La tarea no está disponible en tu cuenta de Moodle.")
         task = {"name": f"Actividad de prueba {assignment_id}", "cmid": 40 + assignment_id,
                 "intro": "Explica el ciclo del agua.", "requiresubmissionstatement": 1,
@@ -96,11 +102,13 @@ class FixtureTutor(Tutor):
         super().__init__("fixture", "fixture")
         self.requests = []
         self.profiles = []
+        self.histories = []
 
     async def answer(self, task, mode, request, previous, *, references=None, student_name=None,
-                     academic_profile=None, output_format="pdf"):
+                     academic_profile=None, output_format="pdf", history=None):
         self.profiles.append(academic_profile)
         self.requests.append((task, mode, request, references))
+        self.histories.append(history)
         if "ajeno" in request:
             return None
         if mode == "generar":
@@ -132,7 +140,9 @@ def fixture_app(database_url: str, tutor: FixtureTutor | None = None, mobile: Fi
 
 
 def app():
-    application = fixture_app(os.environ["DATABASE_URL"])
+    mobile = FixtureMoodleMobile(SITE)
+    mobile.publish_on_refresh = True
+    application = fixture_app(os.environ["DATABASE_URL"], mobile=mobile)
 
     @application.get("/latest-android.json")
     def latest_android():

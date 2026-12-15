@@ -172,7 +172,7 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
                 }
                 composable("moodle/course/{courseId}", arguments = listOf(navArgument("courseId") { type = NavType.LongType })) { e ->
                     val courseId = e.arguments?.getLong("courseId")
-                    MoodleCourseScreen(importedCourses.find { it.course.id == courseId }, back, openMoodleTask)
+                    MoodleCourseScreen(importedCourses.find { it.course.id == courseId }, moodleState, moodle::sync, back, openMoodleTask)
                 }
                 composable("moodle/task/{courseId}/{taskId}", arguments = listOf(
                     navArgument("courseId") { type = NavType.LongType }, navArgument("taskId") { type = NavType.LongType },

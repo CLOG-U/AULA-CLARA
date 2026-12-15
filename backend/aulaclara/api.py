@@ -6,7 +6,7 @@ from time import monotonic
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -20,6 +20,7 @@ from .moodle_delivery import check_file_submission, declaration, deliver_file
 from .moodle_mobile import Instructions, MoodleMobile, mobile_tool
 from .openai_access import DEFAULT_MODEL, check_model_access
 from .tutor import Tutor, TutorUnavailable
+from .tutor_chat import ChatTask, TutorChat
 from .tutor_documents import TutorDocuments, file_type, public_document
 from .tutor_references import TutorReferences, reference_name
 
@@ -96,6 +97,7 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
     accounts = Accounts(database_url)
     institutional = InstitutionalAccounts(accounts, moodle.url)
     documents = TutorDocuments(accounts)
+    chat = TutorChat(accounts, documents)
     references = TutorReferences(accounts)
     mobile = mobile_api or MoodleMobile(moodle.url)
     tutor = tutor_api or Tutor(openai_api_key, openai_model)
@@ -238,7 +240,13 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
             raise moodle_http_error(error) from None
         files = await run_in_threadpool(references.for_task, owner, course_id, assignment_id)
         document = await run_in_threadpool(documents.latest, owner, course_id, assignment_id, not flexible)
-        return {**quota, **data, "references": files, "document": document}
+        history = await run_in_threadpool(chat.page, ChatTask(owner, course_id, assignment_id)) if flexible else None
+        return {**quota, **data, "references": files, "document": document, "history": history}
+
+    @app.get("/v2/tutor/{assignment_id}/history")
+    def tutor_history(assignment_id: PositiveId, course_id: Annotated[int, Query(gt=0)],
+                      before: Annotated[int | None, Query(gt=0)] = None, session=Depends(institutional_session)):
+        return chat.page(ChatTask(session[0], course_id, assignment_id), before)
 
     @app.get("/v2/moodle/courses/{course_id}/assignments/{assignment_id}/attachments/{attachment_id}")
     async def assignment_file(course_id: PositiveId, assignment_id: PositiveId, attachment_id: AttachmentId,
@@ -278,30 +286,34 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
         if not tutor.key or (tutor_api is None and app.state.openai_access in
                              {"missing_key", "invalid_key", "access_denied", "model_unavailable"}):
             raise HTTPException(503, "El tutor todavía no está disponible.")
+        scope = ChatTask(owner, body.course_id, assignment_id)
+        request = None
         try:
+            request = await run_in_threadpool(chat.begin, scope)
             data = await mobile_tool(mobile, credential, "get_assignment_instructions", {
                 "course_id": body.course_id, "assignment_id": assignment_id, "allow_title_only": body.mode == "generar",
             })
             task = Instructions.model_validate(data)
             examples = await run_in_threadpool(references.context, owner, body.course_id, assignment_id)
             student = (await mobile.identity(credential)).name if body.mode == "generar" else None
-            previous = await run_in_threadpool(institutional.reserve_tutor_task, owner, assignment_id)
-            answer = await tutor.answer(task, body.mode, body.prompt.strip(), previous,
+            prompt = body.prompt.strip()
+            answer = await tutor.answer(task, body.mode, prompt, request.previous, history=request.context,
                                         references=examples, student_name=student, output_format=body.output_format,
                                         academic_profile=body.academic_profile.model_dump() if body.academic_profile else None)
+            default_prompt = {"orientar": "Explícame la tarea.", "borrador": "Prepara un borrador.",
+                              "generar": "Genera la entrega según la consigna."}[body.mode]
+            turns, document = await run_in_threadpool(chat.record, scope, request, prompt or default_prompt,
+                                                       body.mode, task.title, answer)
+            request = None
         except MoodleError as error:
             raise moodle_http_error(error) from None
         except TutorUnavailable as error:
             raise HTTPException(502, str(error)) from None
-        document = None
-        if answer:
-            if body.mode == "generar" and answer.kind != "message":
-                document = await run_in_threadpool(documents.store, owner, body.course_id, assignment_id,
-                                                   task.title, answer)
-            await run_in_threadpool(institutional.save_answer, owner, assignment_id, document["body"] if document else answer.text)
+        finally:
+            if request is not None:
+                await run_in_threadpool(chat.release, scope, request)
         quota = await run_in_threadpool(institutional.tutor_status, owner, assignment_id)
-        return {**quota, "accepted": bool(answer), "document": document,
-                "answer": answer.text if answer else "Puedo ayudarte a preparar la entrega de esta tarea de Moodle."}
+        return {**quota, "accepted": bool(answer), "document": document, "turns": turns, "answer": turns[-1]["answer"]}
 
     @app.post("/v2/moodle/courses/{course_id}/assignments/{assignment_id}/references", status_code=201)
     async def add_reference(course_id: PositiveId, assignment_id: PositiveId, request: Request,
@@ -329,6 +341,14 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
         return Response(status_code=204)
 
     document_route = "/v2/moodle/courses/{course_id}/assignments/{assignment_id}/documents/{document_id}"
+
+    @app.get(document_route)
+    def document_details(course_id: PositiveId, assignment_id: PositiveId, document_id: AttachmentId,
+                         session=Depends(institutional_session)):
+        try:
+            return public_document(documents.get(session[0], course_id, assignment_id, document_id))
+        except MoodleError as error:
+            raise moodle_http_error(error) from None
 
     @app.get(document_route + "/file")
     @app.get(document_route + "/pdf")

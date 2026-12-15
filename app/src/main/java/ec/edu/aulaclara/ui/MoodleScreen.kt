@@ -24,11 +24,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,7 +76,7 @@ internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () ->
             Text(if (selecting) "Volver a Moodle" else "Volver a la agenda")
         }
         PageTitle(if (selecting) "Importar desde Moodle" else "Moodle",
-            if (selecting) "Elige las materias y tareas que quieres incorporar." else "Materias y próximas entregas")
+            if (selecting) "Elige las materias que quieres seguir. Sus tareas se actualizan desde Moodle." else "Materias y próximas entregas")
         if (account == null || state.needsLogin) {
             PrimaryButton("Continuar con Microsoft", onLogin, enabled = !state.signingIn)
         } else {
@@ -85,20 +87,20 @@ internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () ->
         if (catalog == null) return@PageColumn
         if (catalog.incomplete) InfoBox("Moodle devolvió datos parciales. Se conservan las tareas ya importadas.")
         if (selecting) {
-            ImportEditor(catalog, state.busy) { courses, tasks ->
-                vm.saveSelection(courses, tasks)
+            ImportEditor(catalog, state.busy) { courses ->
+                vm.saveSelection(courses)
                 selecting = false
             }
         } else {
-            PrimaryButton("Elegir materias y tareas", { selecting = true }, enabled = !state.busy)
+            PrimaryButton("Elegir materias", { selecting = true }, enabled = !state.busy)
             val courses = catalog.selectedCourses
             if (courses.isEmpty()) {
-                InfoBox("Elige qué materias y tareas aparecerán en tu agenda de Moodle.")
+                InfoBox("Elige las materias que quieres ver en tu Agenda.")
             } else {
                 Text("Materias importadas", style = MaterialTheme.typography.titleMedium)
                 courses.forEach { Text(it.course.name) }
                 val tasks = courses.flatMap { it.tasks }
-                if (tasks.isEmpty()) InfoBox("Todavía no hay tareas seleccionadas.")
+                if (tasks.isEmpty()) InfoBox("Moodle todavía no muestra tareas en estas materias.")
                 PendingTasks(tasks, courses.associate { it.course.id to it.course.name }, onTask)
             }
         }
@@ -106,14 +108,18 @@ internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () ->
 }
 
 @Composable
-internal fun MoodleCourseScreen(selection: ImportedMoodleCourse?, onBack: () -> Unit, onTask: (MoodleTask) -> Unit) {
+internal fun MoodleCourseScreen(selection: ImportedMoodleCourse?, state: MoodleUiState, onRefresh: () -> Unit,
+                                onBack: () -> Unit, onTask: (MoodleTask) -> Unit) {
     ScreenFrame("Materia de Moodle", onBack) { padding ->
         PageColumn(Modifier.padding(padding)) {
+            if (selection != null) PageTitle(selection.course.name)
+            OutlinedButton(onRefresh, enabled = !state.busy) { Text("Actualizar Moodle") }
+            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            state.error?.let { InfoBox(it, error = true) }
             if (selection == null) {
                 InfoBox("Esta materia ya no está en tu agenda.")
             } else {
-                PageTitle(selection.course.name)
-                if (selection.tasks.isEmpty()) InfoBox("Esta materia todavía no tiene tareas importadas.")
+                if (selection.tasks.isEmpty()) InfoBox("Moodle todavía no muestra tareas en esta materia.")
                 PendingTasks(selection.tasks, emptyMap(), onTask)
             }
         }
@@ -148,61 +154,20 @@ internal fun MoodleTaskRoute(task: MoodleTask?, vm: MoodleViewModel, onLogin: ()
 }
 
 @Composable
-private fun ImportEditor(catalog: MoodleCatalog, busy: Boolean, confirm: (Set<Long>, Set<Long>) -> Unit) {
+private fun ImportEditor(catalog: MoodleCatalog, busy: Boolean, confirm: (Set<Long>) -> Unit) {
     var courses by rememberSaveable { mutableStateOf(catalog.importedCourses.toList()) }
-    var tasks by rememberSaveable { mutableStateOf(catalog.importedTasks.toList()) }
-    var expandedCourse by rememberSaveable { mutableStateOf<Long?>(null) }
-    val tasksByCourse = remember(catalog) { catalog.tasks.groupBy { it.courseId } }
     catalog.courses.forEach { course ->
-        val courseTasks = tasksByCourse[course.id].orEmpty()
-        val ids = courseTasks.mapTo(mutableSetOf()) { it.id }
-        val selected = ids.count { it in tasks }
-        val expanded = expandedCourse == course.id
         OutlinedCard(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(course.id in courses, { enabled ->
                     courses = if (enabled) courses + course.id else courses - course.id
-                    if (!enabled) tasks = tasks - ids
-                }, modifier = Modifier.testTag("moodle_course_${course.id}")
+                }, enabled = !busy, modifier = Modifier.testTag("moodle_course_${course.id}")
                     .semantics { contentDescription = "Importar ${course.name}" })
-                CourseDisclosure(course.name, "$selected de ${courseTasks.size} tareas seleccionadas", expanded,
-                    Modifier.weight(1f).testTag("moodle_expand_${course.id}")) {
-                    expandedCourse = if (expanded) null else course.id
-                }
-            }
-            if (expanded) {
-                Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) {
-                    if (courseTasks.isEmpty()) {
-                        Text("Esta materia no tiene tareas disponibles.", modifier = Modifier.padding(8.dp))
-                    } else {
-                        val allSelected = selected == ids.size
-                        TextButton({
-                            if (allSelected) {
-                                tasks = tasks - ids
-                            } else {
-                                if (course.id !in courses) courses = courses + course.id
-                                tasks = (tasks.toSet() + ids).toList()
-                            }
-                        }) { Text(if (allSelected) "Quitar todas las tareas" else "Seleccionar todas las tareas") }
-                        courseTasks.forEach { task ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(task.id in tasks, { enabled ->
-                                    if (enabled && course.id !in courses) courses = courses + course.id
-                                    tasks = if (enabled) tasks + task.id else tasks - task.id
-                                }, modifier = Modifier.testTag("moodle_import_task_${task.id}")
-                                    .semantics { contentDescription = "Importar ${task.title}" })
-                                Column {
-                                    Text(task.title)
-                                    Text(formatDue(task), style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                    }
-                }
+                Text(course.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             }
         }
     }
-    PrimaryButton("Confirmar importación", { confirm(courses.toSet(), tasks.toSet()) }, enabled = !busy)
+    PrimaryButton("Confirmar importación", { confirm(courses.toSet()) }, enabled = !busy)
 }
 
 @Composable
@@ -294,12 +259,24 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
     var editingProfile by rememberSaveable(owner) { mutableStateOf(false) }
     var generateAfterProfile by rememberSaveable(owner) { mutableStateOf(false) }
     var request by rememberSaveable(tutor.task.id) { mutableStateOf("") }
+    var sentAfter by rememberSaveable(tutor.task.id) { mutableStateOf<Long?>(null) }
     var descriptionOpen by rememberSaveable(tutor.task.id) { mutableStateOf(false) }
+    val newest = tutor.history.turns.lastOrNull()?.id
+    fun send(mode: String) {
+        sentAfter = newest ?: 0
+        vm.tutorAnswer(mode, request)
+    }
+    LaunchedEffect(newest) {
+        if (newest != null && sentAfter?.let { newest > it } == true) {
+            request = ""
+            sentAfter = null
+        }
+    }
     val status = tutor.quota
     val allowed = status != null && (status.used || status.remaining > 0) && !state.busy
     PageColumn {
         TextButton(onBack) { Text("Volver a las tareas") }
-        PageTitle("Asistente de IA", tutor.task.title)
+        PageTitle("Chat de la tarea", tutor.task.title)
         Text(formatDue(tutor.task))
         if (tutor.description.isNotBlank()) OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 14.dp)) {
@@ -312,8 +289,8 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
         else if (status == null && !state.busy) OutlinedButton({ vm.openTutor(tutor.task) }) { Text("Volver a cargar la tarea") }
         status?.let {
             Text("Cupos restantes de tareas: ${it.remaining} de ${it.taskLimit}")
+            InfoBox(if (it.used) "Chat activo para esta tarea." else "La IA revisa tu solicitud. La primera respuesta válida activa un cupo para esta tarea.")
         }
-        InfoBox("El primer mensaje de una tarea usa un cupo. Puedes seguir trabajando la misma tarea con el tutor.")
         if (tutor.attachments.isNotEmpty() || tutor.moodleUrl != null) AttachmentPanel(tutor, state.busy, vm)
         ReferencePanel(tutor, state.busy || status == null, vm)
         profile?.let { Text("Perfil académico · ${it.studies}", style = MaterialTheme.typography.bodyMedium) }
@@ -326,31 +303,28 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
         OutlinedTextField(request, { request = it.take(4_000) }, label = { Text("¿Qué necesitas para esta tarea?") },
             supportingText = { Text("Puedes escribir «Quiero un PowerPoint de seis diapositivas» o pedir un PDF, Excel, Word u otro archivo para la tarea.") },
             enabled = allowed, modifier = Modifier.fillMaxWidth().testTag("tutor_request"), maxLines = 6)
-        OutlinedButton({ vm.tutorAnswer("orientar", request) }, enabled = allowed) {
+        OutlinedButton({ send("orientar") }, enabled = allowed) {
             Text("Explicar la tarea")
         }
         Button({
             if (owner != null && profile == null) {
                 generateAfterProfile = true
                 editingProfile = true
-            } else vm.tutorAnswer("generar", request)
+            } else send("generar")
         }, enabled = allowed, modifier = Modifier.fillMaxWidth()) {
             Text("Generar entrega")
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.notice?.let { InfoBox(it) }
         state.error?.let { InfoBox(it, error = true) }
-        tutor.document?.let { DocumentPanel(it, state.busy, vm) }
-        SelectionContainer {
-            if (tutor.answer.isNotEmpty() && tutor.answer != tutor.document?.body) Text(tutor.answer)
-        }
+        TutorConversation(tutor, state.busy, vm)
     }
     if (owner != null && editingProfile) {
         AcademicProfileDialog(profile, generateAfterProfile, onDismiss = { editingProfile = false }) { updated ->
             vm.saveAcademicProfile(owner, updated)
             profile = updated
             editingProfile = false
-            if (generateAfterProfile) vm.tutorAnswer("generar", request)
+            if (generateAfterProfile) send("generar")
             generateAfterProfile = false
         }
     }
@@ -370,6 +344,42 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
             },
             confirmButton = { TextButton(vm::confirmDelivery) { Text(if (review.declaration == null) "Confirmar envío" else "Aceptar y enviar") } },
             dismissButton = { TextButton(vm::closeDeliveryReview) { Text("Volver a revisar") } })
+    }
+}
+
+@Composable
+private fun TutorConversation(tutor: TutorUi, busy: Boolean, vm: MoodleViewModel) {
+    val turns = tutor.history.turns
+    val document = tutor.document
+    if (turns.isNotEmpty()) {
+        SectionLabel("Conversación")
+        if (tutor.history.before != null) {
+            OutlinedButton(vm::loadOlderTurns, enabled = !busy) { Text("Cargar mensajes anteriores") }
+        }
+        turns.forEach { turn ->
+            key(turn.id) {
+                if (turn.prompt.isNotBlank()) ChatMessage("Tú", turn.prompt, fromStudent = true)
+                ChatMessage("Asistente", turn.answer)
+                turn.file?.let { file ->
+                    if (file.id == document?.id) DocumentPanel(document, busy, vm)
+                    else OutlinedButton({ vm.openChatFile(file.id) }, enabled = !busy) { Text(file.name) }
+                }
+            }
+        }
+    } else if (tutor.answer.isNotBlank() && tutor.answer != document?.body) {
+        ChatMessage("Asistente", tutor.answer)
+    }
+    if (document != null && turns.none { it.file?.id == document.id }) DocumentPanel(document, busy, vm)
+}
+
+@Composable
+private fun ChatMessage(label: String, message: String, fromStudent: Boolean = false) {
+    Surface(shape = MaterialTheme.shapes.medium, color = if (fromStudent) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium)
+            SelectionContainer { Text(message) }
+        }
     }
 }
 

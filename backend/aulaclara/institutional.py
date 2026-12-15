@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
-from sqlalchemy import Table, delete, func, insert, select, update
+from sqlalchemy import Table, delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
 
 from .accounts import Accounts, accounts, metadata, sessions, token_hash, utc_now
@@ -113,38 +113,14 @@ class InstitutionalAccounts:
     def tutor_status(self, owner: str, assignment_id: int | None = None) -> dict:
         with self.accounts.engine.connect() as connection:
             count = connection.execute(select(func.count()).select_from(tutor_tasks).where(
-                tutor_tasks.c.account_id == owner,
+                tutor_tasks.c.account_id == owner, tutor_tasks.c.last_answer != "",
             )).scalar_one()
             task = None if assignment_id is None else connection.execute(select(tutor_tasks).where(
-                tutor_tasks.c.account_id == owner, tutor_tasks.c.assignment_id == assignment_id,
+                tutor_tasks.c.account_id == owner, tutor_tasks.c.assignment_id == assignment_id, tutor_tasks.c.last_answer != "",
             )).one_or_none()
         return {"remaining": max(0, TASK_LIMIT - count), "task_limit": TASK_LIMIT, "used": task is not None,
                 "messages_left": 3,  # Older APKs require a positive value to enable their message controls.
                 "last_answer": task.last_answer if task else ""}
-
-    def reserve_tutor_task(self, owner: str, assignment_id: int) -> str:
-        with self.accounts.engine.begin() as connection:
-            # PostgreSQL locks the account row and SQLite serializes this write.
-            connection.execute(update(accounts).where(accounts.c.id == owner).values(id=accounts.c.id))
-            condition = (tutor_tasks.c.account_id == owner, tutor_tasks.c.assignment_id == assignment_id)
-            task = connection.execute(select(tutor_tasks).where(*condition)).one_or_none()
-            if task:
-                return task.last_answer
-            count = connection.execute(select(func.count()).select_from(tutor_tasks).where(
-                tutor_tasks.c.account_id == owner,
-            )).scalar_one()
-            if count >= TASK_LIMIT:
-                raise MoodleError(409, "Tu cuenta ya usó sus tres tareas con IA.")
-            connection.execute(insert(tutor_tasks).values(account_id=owner, assignment_id=assignment_id,
-                                                           requests=1, last_answer=""))
-            return ""
-
-    def save_answer(self, owner: str, assignment_id: int, answer: str) -> None:
-        with self.accounts.engine.begin() as connection:
-            connection.execute(update(tutor_tasks).where(
-                tutor_tasks.c.account_id == owner, tutor_tasks.c.assignment_id == assignment_id,
-            ).values(last_answer=answer))
-
 
 def valid_moodle_token(value: str) -> bool:
     return len(value) == 32 and value.isascii() and value.isalnum()

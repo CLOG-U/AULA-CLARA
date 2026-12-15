@@ -21,6 +21,7 @@ import ec.edu.aulaclara.data.remote.MoodleReference
 import ec.edu.aulaclara.data.remote.MoodleSessionStore
 import ec.edu.aulaclara.data.remote.MoodleTask
 import ec.edu.aulaclara.data.remote.TutorDocument
+import ec.edu.aulaclara.data.remote.TutorHistory
 import ec.edu.aulaclara.data.remote.TutorStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,7 @@ internal data class TutorUi(
     val document: TutorDocument? = null,
     val pdfPreview: File? = null,
     val deliveryReview: DeliveryReview? = null,
+    val history: TutorHistory = TutorHistory(),
 )
 
 internal data class MoodleUiState(
@@ -145,11 +147,19 @@ internal class MoodleViewModel(
         }
     }
 
-    fun saveSelection(courses: Set<Long>, tasks: Set<Long>) {
+    fun saveSelection(courses: Set<Long>) {
+        if (state.value.busy) return
         val owner = agenda.value.session?.institutionalId ?: return
         val catalog = MoodleCatalog.load(agenda.value.moodleCache) ?: return
+        mutableState.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
-            repository.saveMoodleCache(owner, catalog.updatedSelection(courses, tasks))
+            try {
+                repository.saveMoodleCache(owner, catalog.updatedSelection(courses))
+            } catch (error: Exception) {
+                if (agenda.value.session?.institutionalId == owner) showError(error)
+            } finally {
+                if (agenda.value.session?.institutionalId == owner) mutableState.update { it.copy(busy = false) }
+            }
         }
     }
 
@@ -163,7 +173,7 @@ internal class MoodleViewModel(
                 if (current.tutor?.task?.id == task.id) {
                     current.copy(tutor = TutorUi(task, details.quota, details.quota.lastAnswer, details.attachments,
                         details.moodleUrl, description = details.description, references = details.references,
-                        document = details.quota.document))
+                        document = details.quota.document, history = details.history))
                 } else current
             }
         }
@@ -174,6 +184,26 @@ internal class MoodleViewModel(
     fun closePreview() = mutableState.update { it.copy(tutor = it.tutor?.copy(preview = null)) }
 
     fun closePdf() = mutableState.update { it.copy(tutor = it.tutor?.copy(pdfPreview = null)) }
+
+    fun loadOlderTurns() {
+        val tutor = state.value.tutor ?: return
+        val before = tutor.history.before ?: return
+        perform { login ->
+            val older = api.tutorHistory(login, tutor.task, before)
+            updateTutor(login, tutor.task) { current ->
+                current.copy(history = TutorHistory(older.turns + current.history.turns, older.before))
+            }
+        }
+    }
+
+    fun openChatFile(id: String) {
+        val task = state.value.tutor?.task ?: return
+        perform { login ->
+            val file = api.tutorDocument(login, task, id)
+            updateTutor(login, task) { it.copy(document = file, pdfPreview = null) }
+            if (file.isPdf && viewing(login, task)) showPdf(login, task, file)
+        }
+    }
 
     fun academicProfile(account: String): AcademicPreferences? = store.academicProfile(account)
 
@@ -301,7 +331,8 @@ internal class MoodleViewModel(
             val catalog = MoodleCatalog.load(agenda.value.moodleCache)
             if (catalog != null) repository.saveMoodleCache(login.profile.id, catalog.withRemaining(status.remaining))
             updateTutor(login, task) { tutor ->
-                tutor.copy(quota = status, answer = status.answer, document = status.document ?: tutor.document)
+                tutor.copy(quota = status, answer = status.answer, document = status.document ?: tutor.document,
+                    history = tutor.history.copy(turns = tutor.history.turns + status.turns))
             }
             if (mode == "generar" && viewing(login, task)) {
                 status.document?.takeIf { it.isPdf }?.let { showPdf(login, task, it) }
@@ -337,7 +368,8 @@ internal class MoodleViewModel(
         }
 
     private fun viewing(login: MoodleLogin, task: MoodleTask): Boolean =
-        agenda.value.session?.institutionalId == login.profile.id && state.value.tutor?.task?.id == task.id
+        agenda.value.session?.institutionalId == login.profile.id &&
+            state.value.tutor?.task?.let { it.id == task.id && it.courseId == task.courseId } == true
 
     private fun updateTutor(login: MoodleLogin, task: MoodleTask, update: (TutorUi) -> TutorUi) {
         if (!viewing(login, task)) return

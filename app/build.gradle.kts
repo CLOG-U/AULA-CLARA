@@ -32,8 +32,8 @@ android {
         applicationId = "ec.edu.aulaclara"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.7.4"
+        versionCode = 13
+        versionName = "0.7.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val releaseApiUrl = if (apiUrl == emulatorApiUrl) deployedApiUrl else apiUrl
         buildConfigField("String", "AULA_CLARA_API_URL", "\"$releaseApiUrl\"")

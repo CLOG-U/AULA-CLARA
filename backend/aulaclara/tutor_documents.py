@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from docx import Document
 from fpdf import FPDF
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, LargeBinary, String, Table, Text
+from sqlalchemy import Column, Connection, DateTime, ForeignKey, Integer, LargeBinary, String, Table, Text
 from sqlalchemy import insert, select, update
 
 from .accounts import Accounts, accounts, metadata, utc_now
@@ -131,14 +131,14 @@ class TutorDocuments:
             row = connection.execute(query).mappings().one_or_none()
         return public_document(row) if row else None
 
-    def store(self, owner: str, course_id: int, assignment_id: int, title: str, result: TutorOutput) -> dict:
+    def store(self, connection: Connection, owner: str, course_id: int, assignment_id: int,
+              title: str, result: TutorOutput) -> dict:
         identifier = uuid4().hex
         filename, contents, body = generated_file(identifier, title, result)
         data = dict(id=identifier, account_id=owner, course_id=course_id, assignment_id=assignment_id,
                     filename=filename, body=body, pdf=contents,
                     created_at=utc_now(), status="ready", notice="", confirmed_at=None)
-        with self.engine.begin() as connection:
-            connection.execute(insert(documents).values(**data))
+        connection.execute(insert(documents).values(**data))
         return public_document(data)
 
     def get(self, owner: str, course_id: int, assignment_id: int, identifier: str) -> dict:
