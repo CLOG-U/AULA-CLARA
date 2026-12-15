@@ -47,9 +47,9 @@ internal fun ImportedCourseCards(imported: List<ImportedMoodleCourse>, onClick: 
     SectionLabel("Materias de Moodle")
     imported.forEach { (course, tasks) ->
         val summary = when (tasks.size) {
-            0 -> "Sin tareas importadas"
-            1 -> "1 tarea importada"
-            else -> "${tasks.size} tareas importadas"
+            0 -> "Sin tareas de Moodle"
+            1 -> "1 tarea de Moodle"
+            else -> "${tasks.size} tareas de Moodle"
         }
         CatalogCard(course.name, summary, MaterialTheme.colorScheme.primary,
             Modifier.testTag("agenda_moodle_course_${course.id}")) { onClick(course.id) }

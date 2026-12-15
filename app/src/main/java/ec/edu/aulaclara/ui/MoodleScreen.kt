@@ -85,7 +85,7 @@ internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () ->
         if (state.busy || state.signingIn) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.error?.let { InfoBox(it, error = true) }
         if (catalog == null) return@PageColumn
-        if (catalog.incomplete) InfoBox("Moodle devolvió datos parciales. Se conservan las tareas ya importadas.")
+        if (catalog.incomplete) InfoBox("Moodle devolvió datos parciales. Se conservan las últimas tareas sincronizadas.")
         if (selecting) {
             ImportEditor(catalog, state.busy) { courses ->
                 vm.saveSelection(courses)
