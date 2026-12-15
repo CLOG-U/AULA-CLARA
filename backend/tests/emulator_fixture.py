@@ -35,6 +35,7 @@ class FixtureMoodleMobile(MoodleMobile):
         self.quiz_grade_visible = True
         self.quiz_browser_only = False
         self.quiz_matching_page = False
+        self.quiz_cloze_page = False
 
     async def identity(self, token):
         return Identity(id=ord(token[0]), name="Estudiante Moodle", username="estudiante",
@@ -143,6 +144,8 @@ class FixtureMoodleMobile(MoodleMobile):
                 questions = [matching_question(attempt), {"slot": 4, "questionnumber": "3", "type": "ordering",
                              "html": '<div class="qtext">Ordena las etapas en Moodle.</div>'}]
                 return {"attempt": attempt, "nextpage": 2, "warnings": [], "questions": questions}
+            elif page == 2 and self.quiz_cloze_page:
+                return {"attempt": attempt, "nextpage": -1, "warnings": [], "questions": [cloze_question(attempt)]}
             else:
                 contents = (f'<div class="qtext">¿Cómo se llama el cambio de vapor a líquido?</div><div class="answer">'
                             f'<input type="text" name="{prefix}answer" value="{escape(answer)}"></div>')
@@ -184,6 +187,18 @@ def matching_question(attempt):
     return {"slot": 2, "questionnumber": "2", "type": "match", "sequencecheck": attempt["sequence"],
             "blockedbyprevious": "0", "html": ('<div class="qtext" id="q20:2_qtext">Relaciona cada elemento con su etapa.</div>'
                 f'<div class="ablock"><table class="answer"><tbody>{"".join(rows)}</tbody></table></div>')}
+
+
+def cloze_question(attempt):
+    def field(index):
+        name = f"q20:3_sub{index}_answer"
+        value = escape(attempt["answers"].get(name, ""))
+        return (f'<span class="subquestion"><label class="subq accesshide" for="{name}">Respuesta Pregunta 3</label>'
+                f'<input type="text" id="{name}" name="{name}" value="{value}" size="11"></span>')
+
+    return {"slot": 3, "questionnumber": "4", "type": "multianswer", "sequencecheck": attempt["sequence"], "html": (
+        '<div class="formulation"><h4 class="accesshide">Texto de la pregunta</h4>'
+        f'<p>El vapor vuelve al estado {field(2)} al perder calor y forma gotas de {field(1)}.</p></div>')}
 
 
 class FixtureTutor(Tutor):
@@ -239,6 +254,7 @@ def fixture_app(database_url: str, tutor: FixtureTutor | None = None, mobile: Fi
 def app():
     mobile = FixtureMoodleMobile(SITE)
     mobile.quiz_matching_page = True
+    mobile.quiz_cloze_page = True
     application = fixture_app(os.environ["DATABASE_URL"], mobile=mobile)
 
     @application.post("/fixture/publish-task", status_code=204)

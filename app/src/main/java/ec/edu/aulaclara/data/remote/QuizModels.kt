@@ -55,8 +55,9 @@ internal data class QuizQuestion(
     val slot: Int, val number: String, val text: String, val kind: String,
     val options: List<QuizOption>, val values: List<String>,
     val selectors: List<QuizSelector>, val images: List<QuizImage>, val notice: String,
+    val fragments: List<String>,
 ) {
-    val answerable get() = kind in setOf("single", "multiple", "text", "essay", "matching", "numeric_unit")
+    val answerable get() = kind in setOf("single", "multiple", "text", "essay", "matching", "numeric_unit", "fill_blanks")
     val canSuggest get() = answerable && images.isEmpty() && options.none { it.images.isNotEmpty() }
 
     fun isPending(answers: List<String>): Boolean = kind == "external" || kind == "blocked" ||
@@ -65,7 +66,8 @@ internal data class QuizQuestion(
     companion object {
         fun from(data: JSONObject) = QuizQuestion(data.getInt("slot"), data.getString("number"), data.getString("text"),
             data.getString("kind"), data.quizOptions(), data.getJSONArray("values").quizStrings(),
-            data.optJSONArray("selectors")?.quizObjects().orEmpty().map(QuizSelector::from), data.quizImages(), data.optString("notice"))
+            data.optJSONArray("selectors")?.quizObjects().orEmpty().map(QuizSelector::from), data.quizImages(), data.optString("notice"),
+            data.optJSONArray("fragments")?.quizStrings().orEmpty())
     }
 }
 

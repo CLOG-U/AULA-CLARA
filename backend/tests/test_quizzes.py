@@ -2,7 +2,9 @@ from base64 import b64decode
 from html import escape
 
 from fastapi.testclient import TestClient
+import pytest
 
+from aulaclara.moodle import MoodleError
 from aulaclara.moodle_quiz import QuizPage, read_question
 from aulaclara.quiz_media import question_image
 from emulator_fixture import FixtureMoodleMobile, SITE, fixture_app
@@ -243,3 +245,65 @@ def test_gapselect_and_numerical_unit_keep_the_order_of_moodle_fields():
     assert numeric.response(["8", "1"]) == {"q20:4_:sequencecheck": "1", "q20:4_answer": "8", "q20:4_unit": "2"}
     page = QuizPage(3, None, 2, (numeric,))
     assert not page.saved({4: ["1", "8"]})
+
+
+def test_cloze_preserves_the_position_of_text_fields_and_selectors():
+    markup = ('<div class="formulation"><h4 class="accesshide">Texto de la pregunta</h4>'
+              '<p>El resultado fue <span class="subquestion"><label class="subq accesshide">Respuesta Pregunta 16</label>'
+              '<input type="text" name="q20:16_sub2_answer" value="correcto"></span> y queda '
+              '<select name="q20:16_sub1_answer"><option value="">Elige</option><option value="0" selected>Listo</option>'
+              '<option value="9">En espera</option></select>.</p></div>')
+    raw = {"slot": 16, "type": "multianswer", "sequencecheck": 6, "html": markup}
+    question = read_question(raw, SITE, True, inline_blanks=True)
+    assert question.kind == "fill_blanks"
+    assert question.fragments == ("El resultado fue", "y queda", ".")
+    assert question.text == "El resultado fue [Espacio 1] y queda [Espacio 2] ."
+    assert question.current == ("correcto", "0")
+    assert question.response(["válido", "1"]) == {
+        "q20:16_:sequencecheck": "6", "q20:16_sub2_answer": "válido", "q20:16_sub1_answer": "9",
+    }
+    assert not QuizPage(15, None, 14, (question,)).saved({16: ["0", "correcto"]})
+    with pytest.raises(MoodleError):
+        question.response(["válido", "9"])
+    assert read_question(raw, SITE, True).kind == "external"
+    assert read_question({**raw, "blockedbyprevious": True}, SITE, True, inline_blanks=True).kind == "blocked"
+    disabled = markup.replace('<input type="text"', '<input readonly type="text"')
+    assert read_question({**raw, "html": disabled}, SITE, True, inline_blanks=True).kind == "external"
+
+
+def test_short_answer_inside_question_uses_the_original_gap_and_sequence():
+    raw = {"slot": 16, "type": "shortanswer", "html": (
+        '<input type="hidden" name="q20:16_:sequencecheck" value="6">'
+        '<div class="qtext">Completa <input type="text" name="q20:16_answer"> esta frase.</div>')}
+    question = read_question(raw, SITE, True, inline_blanks=True)
+    assert question.kind == "fill_blanks" and question.fragments == ("Completa", "esta frase.")
+    assert question.response(["aquí"])["q20:16_answer"] == "aquí"
+
+
+def test_cloze_answers_stay_in_the_same_attempt_when_moving_between_pages(tmp_path):
+    mobile = FixtureMoodleMobile(SITE)
+    mobile.quiz_matching_page = mobile.quiz_cloze_page = True
+    options = "?expanded=true&inline_blanks=true"
+    with TestClient(fixture_app(f"sqlite:///{tmp_path / 'accounts.db'}", mobile=mobile)) as client:
+        _, headers = finish_login(client, launch_login(client))
+        started = client.post(QUIZ + "/start" + options, headers=headers).json()
+        attempt = f"{QUIZ}/attempts/{started['attempt_id']}"
+
+        def edit(page, action, **values):
+            response = client.post(attempt + "/responses" + options, headers=headers,
+                                   json=page_body(page, action=action, **values))
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        second = edit(started["page"], "next")["page"]
+        third = edit(second, "next")["page"]
+        assert third["questions"][0]["fragments"] == ["El vapor vuelve al estado", "al perder calor y forma gotas de", "."]
+        legacy = client.get(attempt + "/resume?expanded=true", headers=headers).json()
+        assert legacy["page"]["questions"][0]["kind"] == "external"
+        second = edit(third, "previous", answers={"3": ["líquido", ""]})["page"]
+        third = edit(second, "next")["page"]
+        assert third["questions"][0]["values"] == ["líquido", ""]
+        finished = edit(third, "finish", answers={"3": ["líquido", "agua"]})["overview"]
+        assert finished["state"] == "finished"
+        attempt_data = mobile.quiz_attempts[headers["X-Moodle-Token"]]
+        assert attempt_data["answers"] == {"q20:3_sub2_answer": "líquido", "q20:3_sub1_answer": "agua"}

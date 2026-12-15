@@ -109,6 +109,7 @@ internal data class TutorStatus(
 internal class ApiError(val status: Int, override val message: String) : IOException(message)
 
 private data class RequestBody(val bytes: ByteArray, val type: String, val referenceName: String? = null)
+private const val quizRendering = "expanded=true&inline_blanks=true"
 
 internal class MoodleApi(private val baseUrl: String) {
     suspend fun start(): BrowserLogin {
@@ -134,14 +135,14 @@ internal class MoodleApi(private val baseUrl: String) {
         QuizOverview.from(request("GET", quizPath(quiz), login = login))
 
     suspend fun startQuiz(login: MoodleLogin, quiz: MoodleQuiz): QuizAttempt =
-        QuizAttempt.from(request("POST", quizPath(quiz) + "/start?expanded=true", JSONObject(), login))
+        QuizAttempt.from(request("POST", quizPath(quiz) + "/start?$quizRendering", JSONObject(), login))
 
     suspend fun resumeQuiz(login: MoodleLogin, quiz: MoodleQuiz, attemptId: Long): QuizAttempt =
-        QuizAttempt.from(request("GET", quizPath(quiz) + "/attempts/$attemptId/resume?expanded=true", login = login))
+        QuizAttempt.from(request("GET", quizPath(quiz) + "/attempts/$attemptId/resume?$quizRendering", login = login))
 
     suspend fun quizImage(login: MoodleLogin, quiz: MoodleQuiz, attempt: QuizAttempt, image: QuizImage): ByteArray {
         check(image.id.matches(attachmentIdPattern))
-        val path = quizPath(quiz) + "/attempts/${attempt.id}/pages/${attempt.page.index}/images/${image.id}"
+        val path = quizPath(quiz) + "/attempts/${attempt.id}/pages/${attempt.page.index}/images/${image.id}?inline_blanks=true"
         return exchange("GET", path, null, login, "image/*") { connection ->
             connection.inputStream.use { it.readBytes() }
         }
@@ -151,12 +152,12 @@ internal class MoodleApi(private val baseUrl: String) {
                          answers: Map<Int, List<String>>): QuizEditResult {
         val values = JSONObject().apply { answers.forEach { (slot, value) -> put(slot.toString(), JSONArray(value)) } }
         val body = attempt.page.toRequest().put("action", action).put("answers", values)
-        val data = request("POST", quizPath(quiz) + "/attempts/${attempt.id}/responses?expanded=true", body, login)
+        val data = request("POST", quizPath(quiz) + "/attempts/${attempt.id}/responses?$quizRendering", body, login)
         return QuizEditResult(data.optJSONObject("page")?.let(QuizPage::from), data.optJSONObject("overview")?.let(QuizOverview::from))
     }
 
     suspend fun quizSuggestions(login: MoodleLogin, quiz: MoodleQuiz, attempt: QuizAttempt): List<QuizSuggestion> {
-        val data = request("POST", quizPath(quiz) + "/attempts/${attempt.id}/suggestions?expanded=true", attempt.page.toRequest(), login)
+        val data = request("POST", quizPath(quiz) + "/attempts/${attempt.id}/suggestions?$quizRendering", attempt.page.toRequest(), login)
         return data.getJSONArray("suggestions").quizObjects().map {
             QuizSuggestion(it.getInt("slot"), it.getJSONArray("values").quizStrings(), it.getString("reason"))
         }

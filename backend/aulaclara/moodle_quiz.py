@@ -19,6 +19,7 @@ from .quiz_media import QuizImage, question_image
 MEDIA = ".//img | .//audio | .//video | .//iframe | .//svg | .//canvas | .//object | .//embed"
 MAX_PAGE_IMAGES = 12
 MATCH_TYPES = {"match", "randomsamatch"}
+BLANK_MARKER = "\ue000"
 
 
 class Quiz(BaseModel):
@@ -49,6 +50,10 @@ class Selector:
     empty: str
 
     def value(self, key: str) -> str:
+        if not self.options:
+            if len(key) > 2_000 or "\n" in key or "\r" in key:
+                raise MoodleError(422, "Escribe cada respuesta en una sola línea.")
+            return key
         if not key:
             return self.empty
         option = next((option for option in self.options if option.key == key), None)
@@ -76,6 +81,7 @@ class Question:
     answer_format: str | None = None
     source_answer: str = ""
     notice: str = ""
+    fragments: tuple[str, ...] = ()
 
     @property
     def media(self) -> tuple[QuizImage, ...]:
@@ -90,10 +96,13 @@ class Question:
         return self.answerable and not self.media
 
     def public(self) -> dict:
-        return {"slot": self.slot, "number": self.number, "text": self.text, "kind": self.kind,
+        data = {"slot": self.slot, "number": self.number, "text": self.text, "kind": self.kind,
                 "options": [option.public() for option in self.options], "values": self.current,
                 "selectors": [selector.public() for selector in self.selectors], "images": [image.public() for image in self.images],
                 "notice": self.notice}
+        if self.fragments:
+            data["fragments"] = self.fragments
+        return data
 
     def response(self, values: list[str]) -> dict[str, str]:
         def invalid():
@@ -108,7 +117,7 @@ class Question:
             fields = {self.answer_name: value}
             if self.answer_format is not None:
                 fields[f"{self.answer_name}format"] = self.answer_format
-        elif self.kind in {"matching", "numeric_unit"}:
+        elif self.kind in {"matching", "numeric_unit", "fill_blanks"}:
             count = len(self.selectors) + (1 if self.answer_name else 0)
             if len(values) != count or (self.answer_name and len(values[0]) > 2_000):
                 raise invalid()
@@ -141,6 +150,9 @@ def visible_text(element, *, label_gaps: bool = False) -> str:
             node.tail = f" [Respuesta {index}] {node.tail or ''}"
     for node in copy.xpath(".//select | .//textarea | .//button"):
         node.drop_tree()
+    for name in ("accesshide", "sr-only", "visually-hidden"):
+        for label in by_class(copy, name):
+            label.drop_tree()
     for node in copy.xpath(".//img[@alt]"):
         node.tail = f" {node.get('alt')} {node.tail or ''}"
     return plain_text(html.tostring(copy, encoding="unicode", with_tail=False))
@@ -159,6 +171,21 @@ def collect_graphics(element, site_url: str, expanded: bool) -> tuple[tuple[Quiz
 def matching_fields(root, prefix: str):
     return [node for node in root.xpath(".//select[@name]")
             if re.fullmatch(rf"{prefix}sub[0-9]+", node.get("name"))]
+
+
+def selector_options(node, *, zero_is_empty: bool = False) -> tuple[tuple[Option, ...], str]:
+    options = []
+    empty = ""
+    name = node.get("name")
+    for option in node.xpath(".//option[@value]"):
+        value = option.get("value")
+        if value == "" or (zero_is_empty and value == "0"):
+            empty = value
+        elif option.get("disabled") is None:
+            options.append(Option(str(len(options)), visible_text(option), name, value, option.get("selected") is not None))
+    if not 1 <= len(options) <= 40 or any(not option.label for option in options):
+        return (), empty
+    return tuple(options), empty
 
 
 def read_selectors(root, field_prefix: str, question_type: str):
@@ -182,24 +209,17 @@ def read_selectors(root, field_prefix: str, question_type: str):
         label = visible_text(stems[0]) if stems else ""
         if not label:
             label = "Unidad" if question_type == "numerical" else f"Respuesta {index}"
-        options = []
-        empty = ""
-        for option in node.xpath(".//option[@value]"):
-            value = option.get("value")
-            if value == "" or (matching and value == "0"):
-                empty = value
-            elif option.get("disabled") is None:
-                options.append(Option(str(len(options)), visible_text(option), name, value, option.get("selected") is not None))
-        if not 1 <= len(options) <= 40 or any(not option.label for option in options):
+        options, empty = selector_options(node, zero_is_empty=matching)
+        if not options:
             return (), ()
-        selectors.append(Selector(name, label, tuple(options), empty))
+        selectors.append(Selector(name, label, options, empty))
         current.append(next((option.key for option in options if option.checked), ""))
     if not 1 <= len(selectors) <= 39 or len({selector.name for selector in selectors}) != len(selectors):
         return (), ()
     return tuple(selectors), tuple(current)
 
 
-def question_sequence(root, raw: dict, slot: int, *, matching: bool) -> tuple[str, str] | None:
+def question_sequence(root, raw: dict, slot: int, *, render_fields: str | None = None) -> tuple[str, str] | None:
     prefix = rf"q[0-9]+:{slot}_"
     names = [node for node in root.xpath(".//input[@type='hidden'][@name]")
              if re.fullmatch(prefix + ":sequencecheck", node.get("name"))]
@@ -208,14 +228,63 @@ def question_sequence(root, raw: dict, slot: int, *, matching: bool) -> tuple[st
         value = node.get("value", "")
         return (node.get("name"), value) if len(names) == 1 and re.fullmatch(r"[0-9]+", value) else None
     counter = raw.get("sequencecheck")
-    if matching and type(counter) is int and counter >= 0:
-        prefixes = {node.get("name").rsplit("_", 1)[0] for node in matching_fields(root, prefix)}
+    if render_fields and type(counter) is int and counter >= 0:
+        pattern = re.compile(rf"({prefix}){render_fields}")
+        prefixes = {match[1] for node in root.xpath(".//input[@name] | .//select[@name]")
+                    if (match := pattern.fullmatch(node.get("name")))}
         if len(prefixes) == 1:
-            return f"{prefixes.pop()}_:sequencecheck", str(counter)
+            return f"{prefixes.pop()}:sequencecheck", str(counter)
     return None
 
 
-def read_question(raw: dict, site_url: str = "", expanded: bool = False) -> Question:
+def read_inline_blanks(root, container, raw: dict, site_url: str, slot: int, number: str) -> Question | None:
+    cloze = raw.get("type") == "multianswer"
+    suffix = r"sub[0-9]+_answer" if cloze else "answer"
+    sequence = question_sequence(root, raw, slot, render_fields=suffix)
+    if sequence is None:
+        return None
+    sequence_name, counter = sequence
+    prefix = sequence_name.removesuffix(":sequencecheck")
+    content = deepcopy(container)
+    for name in ("outcome", "im-controls", "validationerror"):
+        for node in by_class(content, name):
+            node.drop_tree()
+    images, supported_media = collect_graphics(content, site_url, True)
+    if not supported_media or BLANK_MARKER in visible_text(content):
+        return None
+    controls = [node for node in content.xpath(".//input[@name] | .//select[@name] | .//textarea[@name]")
+                if node.get("name").startswith(prefix + ("sub" if cloze else "answer"))]
+    if not 1 <= len(controls) <= (40 if cloze else 1):
+        return None
+    fields, values = [], []
+    for index, node in enumerate(controls, 1):
+        name = node.get("name")
+        if not re.fullmatch(suffix, name.removeprefix(prefix)) or any(attr in node.attrib for attr in ("readonly", "disabled", "multiple")):
+            return None
+        if node.tag == "select" and cloze:
+            options, empty = selector_options(node)
+            if not options:
+                return None
+            value = next((option.key for option in options if option.checked), "")
+        elif node.tag == "input" and node.get("type", "text") in {"text", "number"}:
+            options, empty, value = (), "", node.get("value", "")
+        else:
+            return None
+        fields.append(Selector(name, f"Espacio {index}", options, empty))
+        values.append(value)
+        node.tail = f" {BLANK_MARKER} {node.tail or ''}"
+        node.drop_tree()
+    if len({field.name for field in fields}) != len(fields):
+        return None
+    fragments = tuple(part.strip() for part in visible_text(content).split(BLANK_MARKER))
+    if len(fragments) != len(fields) + 1:
+        return None
+    text = fragments[0] + "".join(f" [Espacio {i}] {part}" for i, part in enumerate(fragments[1:], 1))
+    return Question(slot, number, text.strip(), "fill_blanks", current=tuple(values), sequence_name=sequence_name,
+                    sequence=counter, selectors=tuple(fields), fragments=fragments, images=images)
+
+
+def read_question(raw: dict, site_url: str = "", expanded: bool = False, *, inline_blanks: bool = False) -> Question:
     slot = raw["slot"]
     number = str(raw.get("questionnumber", slot))
     question_type = raw.get("type")
@@ -227,6 +296,15 @@ def read_question(raw: dict, site_url: str = "", expanded: bool = False) -> Ques
     except (etree.ParserError, ValueError):
         return fallback
     text_nodes = by_class(root, "qtext")
+    if expanded and inline_blanks and question_type in {"multianswer", "shortanswer"}:
+        if question_type == "multianswer":
+            prompt = (by_class(root, "formulation") or [root])[0]
+        else:
+            prompt = text_nodes[0] if text_nodes else None
+        if prompt is not None:
+            inline = read_inline_blanks(root, prompt, raw, site_url, slot, number)
+            if inline is not None:
+                return inline
     matching = expanded and question_type in MATCH_TYPES
     if not text_nodes and not matching:
         return fallback
@@ -238,7 +316,7 @@ def read_question(raw: dict, site_url: str = "", expanded: bool = False) -> Ques
         return fallback
     if question_type == "description":
         return Question(slot, number, question_text, "description", images=images)
-    sequence = question_sequence(root, raw, slot, matching=matching)
+    sequence = question_sequence(root, raw, slot, render_fields=r"sub[0-9]+" if matching else None)
     if sequence is None:
         return fallback
     sequence_name, sequence_value = sequence
@@ -347,7 +425,7 @@ class QuizPage:
                     expected = plain_text(escape(expected).replace("\n", "<br>"))
                 if expected.strip() != "".join(question.current).replace("\r\n", "\n").strip():
                     return False
-            elif question.kind in {"matching", "numeric_unit"}:
+            elif question.kind in {"matching", "numeric_unit", "fill_blanks"}:
                 if tuple(value.strip() for value in desired) != tuple(value.strip() for value in question.current):
                     return False
             elif set(desired) != set(question.current):
@@ -431,7 +509,8 @@ class MoodleQuizzes:
             raise MoodleError(409, "Moodle restringe este intento. Consulta el estado o ábrelo en Moodle.")
         return limits.get("endtime")
 
-    async def page(self, token: str, quiz: dict, attempt: dict, number: int, *, expanded: bool = False) -> QuizPage:
+    async def page(self, token: str, quiz: dict, attempt: dict, number: int, *, expanded: bool = False,
+                   inline_blanks: bool = False) -> QuizPage:
         raw = await self.mobile.request(token, "mod_quiz_get_attempt_data", attemptid=attempt["id"], page=number)
         if raw.get("messages") or raw.get("warnings") or raw.get("attempt", {}).get("state") != "inprogress":
             raise MoodleError(409, "Moodle no confirmó que el intento siga abierto. Actualiza el cuestionario.")
@@ -443,7 +522,7 @@ class MoodleQuizzes:
         questions = []
         images_left = MAX_PAGE_IMAGES
         for raw_question in raw.get("questions", []):
-            question = read_question(raw_question, self.mobile.url, expanded)
+            question = read_question(raw_question, self.mobile.url, expanded, inline_blanks=inline_blanks)
             if len(question.media) > images_left:
                 question = read_question(raw_question)
             questions.append(question)
@@ -452,11 +531,14 @@ class MoodleQuizzes:
         return QuizPage(number, next_page if next_page >= 0 else None, number - 1 if number and not sequential else None,
                         tuple(questions), attempt_url, sequential)
 
-    async def resume(self, token: str, quiz: dict, attempt: dict, *, expanded: bool = False) -> tuple[int, QuizPage, int | None]:
+    async def resume(self, token: str, quiz: dict, attempt: dict, *, expanded: bool = False,
+                     inline_blanks: bool = False) -> tuple[int, QuizPage, int | None]:
         end_time = await self.ensure_access(token, quiz, attempt)
-        return attempt["id"], await self.page(token, quiz, attempt, attempt.get("currentpage", 0), expanded=expanded), end_time
+        page = await self.page(token, quiz, attempt, attempt.get("currentpage", 0), expanded=expanded, inline_blanks=inline_blanks)
+        return attempt["id"], page, end_time
 
-    async def start(self, token: str, quiz: dict, *, expanded: bool = False) -> tuple[int, QuizPage, int | None]:
+    async def start(self, token: str, quiz: dict, *, expanded: bool = False,
+                    inline_blanks: bool = False) -> tuple[int, QuizPage, int | None]:
         overview = await self.overview(token, quiz)
         if overview["can_resume"]:
             attempt = await self.owned_attempt(token, quiz, overview["attempt_id"])
@@ -467,4 +549,4 @@ class MoodleQuizzes:
                 raise MoodleError(409, "Moodle no abrió el intento. Actualiza el cuestionario para comprobar su estado.")
         else:
             raise MoodleError(409, overview["notice"] or "Moodle no permite abrir un nuevo intento en este momento.")
-        return await self.resume(token, quiz, attempt, expanded=expanded)
+        return await self.resume(token, quiz, attempt, expanded=expanded, inline_blanks=inline_blanks)

@@ -230,7 +230,7 @@ private fun QuizQuestionCard(question: QuizQuestion, values: List<String>, expla
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             if (question.kind != "description") SectionLabel("Pregunta ${question.number}")
-            if (question.text.isNotBlank()) Text(question.text)
+            if (question.kind != "fill_blanks" && question.text.isNotBlank()) Text(question.text)
             question.images.forEach { imageContent(it) }
             if (question.notice.isNotBlank()) Text(question.notice, style = MaterialTheme.typography.bodySmall)
             when (question.kind) {
@@ -238,6 +238,7 @@ private fun QuizQuestionCard(question: QuizQuestion, values: List<String>, expla
                     modifier = Modifier.fillMaxWidth().testTag("quiz_text_${question.slot}"), label = { Text("Respuesta") },
                     maxLines = if (question.kind == "essay") 8 else 3, enabled = enabled)
                 "matching", "numeric_unit" -> QuizSelections(question, values, enabled, onChange)
+                "fill_blanks" -> QuizBlanks(question, values, enabled, onChange)
                 "single", "multiple" -> {
                     val multiple = question.kind == "multiple"
                     question.options.forEach { option ->
@@ -260,6 +261,26 @@ private fun QuizQuestionCard(question: QuizQuestion, values: List<String>, expla
             explanation?.let { InfoBox(it) }
         }
     }
+}
+
+@Composable
+private fun QuizBlanks(question: QuizQuestion, values: List<String>, enabled: Boolean, onChange: (List<String>) -> Unit) {
+    val answers = List(question.selectors.size) { index -> values.getOrElse(index) { "" } }
+    fun change(index: Int, answer: String) = onChange(answers.toMutableList().apply { set(index, answer) })
+    question.selectors.forEachIndexed { index, field ->
+        question.fragments.getOrNull(index)?.takeIf(String::isNotBlank)?.let { Text(it) }
+        val modifier = Modifier.fillMaxWidth().testTag("quiz_blank_${question.slot}_$index")
+        if (field.options.isEmpty()) {
+            OutlinedTextField(answers[index], { change(index, it.replace('\r', ' ').replace('\n', ' ').take(2_000)) },
+                modifier = modifier, label = { Text(field.label) }, singleLine = true, enabled = enabled)
+        } else {
+            val selected = field.options.firstOrNull { it.id == answers[index] }?.text ?: "Elige una opción"
+            if (enabled) ChoiceField(field.label, selected, listOf("Elige una opción") + field.options.map { it.text },
+                { choice -> change(index, field.options.getOrNull(choice - 1)?.id.orEmpty()) }, modifier = modifier)
+            else Text(selected)
+        }
+    }
+    question.fragments.getOrNull(answers.size)?.takeIf(String::isNotBlank)?.let { Text(it) }
 }
 
 @Composable
