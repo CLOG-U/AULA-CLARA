@@ -22,6 +22,7 @@ import ec.edu.aulaclara.data.remote.MoodleReference
 import ec.edu.aulaclara.data.remote.MoodleSessionStore
 import ec.edu.aulaclara.data.remote.MoodleTask
 import ec.edu.aulaclara.data.remote.QuizAttempt
+import ec.edu.aulaclara.data.remote.QuizImage
 import ec.edu.aulaclara.data.remote.QuizOverview
 import ec.edu.aulaclara.data.remote.TutorDocument
 import ec.edu.aulaclara.data.remote.TutorHistory
@@ -49,7 +50,7 @@ internal data class QuizUi(
     val changed get() = attempt?.page?.questions?.any { it.slot in answers && answers[it.slot] != it.values } == true
 
     fun withAttempt(value: QuizAttempt) = copy(attempt = value,
-        answers = value.page.questions.filter { it.kind in setOf("single", "multiple", "text") }
+        answers = value.page.questions.filter { it.answerable }
             .associate { it.slot to it.values }, explanations = emptyMap())
 }
 
@@ -211,10 +212,36 @@ internal class MoodleViewModel(
     fun closeQuiz() = mutableState.update { it.copy(quiz = null, error = null, notice = null) }
 
     fun startQuiz() {
-        val quiz = state.value.quiz?.quiz ?: return
+        val current = state.value.quiz ?: return
         perform { login ->
-            val attempt = api.startQuiz(login, quiz)
-            updateQuiz(login, quiz) { it.withAttempt(attempt) }
+            val activeId = current.overview?.attemptId
+            val attempt = if (activeId == null) api.startQuiz(login, current.quiz) else api.resumeQuiz(login, current.quiz, activeId)
+            updateQuiz(login, current.quiz) { it.withAttempt(attempt) }
+        }
+    }
+
+    fun refreshQuizAttempt() {
+        val current = state.value.quiz ?: return
+        val attempt = current.attempt ?: return
+        perform { login ->
+            val overview = api.quizOverview(login, current.quiz)
+            val refreshed = QuizUi(current.quiz, overview)
+            val latest = if (overview.canResume && overview.attemptId == attempt.id) {
+                refreshed.withAttempt(api.resumeQuiz(login, current.quiz, attempt.id))
+            } else refreshed
+            updateQuiz(login, current.quiz) { latest }
+        }
+    }
+
+    suspend fun loadQuizImage(quiz: MoodleQuiz, attempt: QuizAttempt, image: QuizImage): ByteArray? {
+        val owner = agenda.value.session?.institutionalId ?: return null
+        val login = withContext(Dispatchers.IO) { store.get(owner) } ?: return null
+        return try {
+            val bytes = api.quizImage(login, quiz, attempt, image)
+            val active = state.value.quiz?.attempt
+            bytes.takeIf { viewingQuiz(login, quiz) && active?.id == attempt.id && active.page.index == attempt.page.index }
+        } catch (_: IOException) {
+            null
         }
     }
 

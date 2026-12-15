@@ -22,31 +22,53 @@ internal data class QuizOverview(
     val endTime: Long?,
     val notice: String,
     val grade: QuizGrade?,
+    val attemptId: Long?,
 ) {
     companion object {
         fun from(data: JSONObject) = QuizOverview(data.optString("description"), data.getString("moodle_url"),
             data.getString("state"), data.optBoolean("can_start"), data.optBoolean("can_resume"),
             data.optLong("end_time").takeIf { it > 0 }, data.optString("notice"),
-            data.optJSONObject("grade")?.let { QuizGrade(it.getDouble("value"), if (it.isNull("maximum")) null else it.getDouble("maximum")) })
+            data.optJSONObject("grade")?.let { QuizGrade(it.getDouble("value"), if (it.isNull("maximum")) null else it.getDouble("maximum")) },
+            data.optLong("attempt_id").takeIf { it > 0 })
     }
 }
 
-internal data class QuizOption(val id: String, val text: String)
+internal data class QuizImage(val id: String, val caption: String) {
+    companion object {
+        fun from(data: JSONObject) = QuizImage(data.getString("id"), data.optString("caption"))
+    }
+}
+
+internal data class QuizOption(val id: String, val text: String, val images: List<QuizImage>) {
+    companion object {
+        fun from(data: JSONObject) = QuizOption(data.getString("id"), data.getString("text"), data.quizImages())
+    }
+}
+
+internal data class QuizSelector(val label: String, val options: List<QuizOption>) {
+    companion object {
+        fun from(data: JSONObject) = QuizSelector(data.getString("label"), data.quizOptions())
+    }
+}
 
 internal data class QuizQuestion(
     val slot: Int, val number: String, val text: String, val kind: String,
     val options: List<QuizOption>, val values: List<String>,
+    val selectors: List<QuizSelector>, val images: List<QuizImage>, val notice: String,
 ) {
+    val answerable get() = kind in setOf("single", "multiple", "text", "essay", "matching", "numeric_unit")
+    val canSuggest get() = answerable && images.isEmpty() && options.none { it.images.isNotEmpty() }
+
     companion object {
         fun from(data: JSONObject) = QuizQuestion(data.getInt("slot"), data.getString("number"), data.getString("text"),
-            data.getString("kind"), data.getJSONArray("options").quizObjects().map {
-                QuizOption(it.getString("id"), it.getString("text"))
-            }, data.getJSONArray("values").quizStrings())
+            data.getString("kind"), data.quizOptions(), data.getJSONArray("values").quizStrings(),
+            data.optJSONArray("selectors")?.quizObjects().orEmpty().map(QuizSelector::from), data.quizImages(), data.optString("notice"))
     }
 }
 
 internal data class QuizPage(
     val index: Int, val next: Int?, val previous: Int?, val editable: Boolean, val revision: String, val questions: List<QuizQuestion>,
+    val attemptUrl: String,
 ) {
     fun toRequest() = JSONObject().put("page", index).put("revision", revision)
 
@@ -54,13 +76,21 @@ internal data class QuizPage(
         fun from(data: JSONObject) = QuizPage(data.getInt("page"),
             if (data.isNull("next_page")) null else data.getInt("next_page"),
             if (data.isNull("previous_page")) null else data.getInt("previous_page"),
-            data.getBoolean("editable"), data.getString("revision"), data.getJSONArray("questions").quizObjects().map(QuizQuestion::from))
+            data.getBoolean("editable"), data.getString("revision"), data.getJSONArray("questions").quizObjects().map(QuizQuestion::from),
+            data.optString("attempt_url"))
     }
 }
 
-internal data class QuizAttempt(val id: Long, val page: QuizPage, val endTime: Long?)
+internal data class QuizAttempt(val id: Long, val page: QuizPage, val endTime: Long?) {
+    companion object {
+        fun from(data: JSONObject) = QuizAttempt(data.getLong("attempt_id"), QuizPage.from(data.getJSONObject("page")),
+            data.optLong("end_time").takeIf { it > 0 })
+    }
+}
 internal data class QuizEditResult(val page: QuizPage?, val overview: QuizOverview?)
 internal data class QuizSuggestion(val slot: Int, val values: List<String>, val reason: String)
 
 internal fun JSONArray.quizObjects() = List(length()) { getJSONObject(it) }
 internal fun JSONArray.quizStrings() = List(length()) { getString(it) }
+private fun JSONObject.quizImages() = optJSONArray("images")?.quizObjects().orEmpty().map(QuizImage::from)
+private fun JSONObject.quizOptions() = getJSONArray("options").quizObjects().map(QuizOption::from)

@@ -1,5 +1,10 @@
+from base64 import b64decode
+from html import escape
+
 from fastapi.testclient import TestClient
 
+from aulaclara.moodle_quiz import QuizPage, read_question
+from aulaclara.quiz_media import question_image
 from emulator_fixture import FixtureMoodleMobile, SITE, fixture_app
 from test_institutional import finish_login, launch_login
 
@@ -56,3 +61,119 @@ def test_quiz_with_browser_requirements_does_not_start_an_attempt(tmp_path):
         assert not overview["can_start"] and overview["moodle_url"].endswith("/mod/quiz/view.php?id=75")
         assert client.post(QUIZ + "/start", headers=headers).status_code == 409
         assert not mobile.quiz_attempts
+
+
+class ExpandedQuizMobile(FixtureMoodleMobile):
+    question_type = "match"
+    picture = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/sRkAAAAASUVORK5CYII=")
+
+    def quiz_request(self, token, function, fields):
+        raw = super().quiz_request(token, function, fields)
+        if function == "mod_quiz_get_attempt_data" and fields["page"] == 1:
+            attempt = self.quiz_attempts[token]
+            selectors = []
+            for i, label in enumerate(("Vapor a líquido", "Líquido a vapor")):
+                field = f"q20:2_sub{i}"
+                choices = "".join(f'<option value="{value}" {"selected" if attempt["answers"].get(field, "0") == str(value) else ""}>'
+                                  f'{text}</option>' for value, text in enumerate(("Elige", "Condensación", "Evaporación")))
+                selectors.append(f'<tr><td id="m{i}">{label}</td><td><select name="{field}" aria-describedby="qt m{i}">'
+                                 f'{choices}</select></td></tr>')
+            raw["questions"] = [{"slot": 2, "questionnumber": "2", "type": self.question_type, "html": (
+                f'<input type="hidden" name="q20:2_:sequencecheck" value="{attempt["sequence"]}">'
+                '<div class="qtext" id="qt">Relaciona las fases del agua.'
+                '<img alt="Ciclo del agua" src="/pluginfile.php/19/question/questiontext/20/2/ciclo.png"></div>'
+                f'<table class="answer">{"".join(selectors)}</table>')}]
+        return raw
+
+    async def download(self, token, attachment, *, max_bytes):
+        assert token in self.quiz_attempts and max_bytes == 3 * 1024 * 1024
+        assert attachment.url == SITE + "/webservice/pluginfile.php/19/question/questiontext/20/2/ciclo.png"
+        return self.picture
+
+
+def test_quiz_matching_image_and_browser_refresh_use_the_same_attempt(tmp_path):
+    mobile = ExpandedQuizMobile(SITE)
+    with TestClient(fixture_app(f"sqlite:///{tmp_path / 'accounts.db'}", mobile=mobile)) as client:
+        _, headers = finish_login(client, launch_login(client))
+        start = client.post(QUIZ + "/start?expanded=true", headers=headers).json()
+        attempt = start["attempt_id"]
+        route = f"{QUIZ}/attempts/{attempt}"
+        next_page = client.post(route + "/responses?expanded=true", headers=headers,
+                                json=page_body(start["page"], action="next", answers={"1": ["0"]}))
+        assert next_page.status_code == 200, next_page.text
+        page = next_page.json()["page"]
+        assert page["attempt_url"] == f"{SITE}/mod/quiz/attempt.php?attempt={attempt}&page=1&cmid=75"
+        question = page["questions"][0]
+        assert page["editable"] and question["kind"] == "matching"
+        assert question["text"] == "Relaciona las fases del agua. Ciclo del agua"
+        assert [field["label"] for field in question["selectors"]] == ["Vapor a líquido", "Líquido a vapor"]
+        legacy = client.get(route + "/resume", headers=headers).json()["page"]
+        assert not legacy["editable"] and legacy["questions"][0]["text"] == question["text"]
+        image_url = route + "/pages/1/images/" + question["images"][0]["id"]
+        assert client.get(image_url).status_code == 401
+        _, another = finish_login(client, launch_login(client, "B"))
+        assert client.get(image_url, headers=another).status_code == 404
+        assert client.get(route + "/resume?expanded=true", headers=another).status_code == 404
+        image = client.get(image_url, headers=headers)
+        assert image.content == mobile.picture and image.headers["Content-Type"] == "image/png"
+        assert client.get(route + "/pages/1/images/" + "0" * 32, headers=headers).status_code == 404
+        suggestions = client.post(route + "/suggestions?expanded=true", headers=headers, json=page_body(page))
+        assert suggestions.json() == {"suggestions": []}
+        assert client.get("/v2/tutor/1", headers=headers).json()["remaining"] == 3
+        save = client.post(route + "/responses?expanded=true", headers=headers,
+                           json=page_body(page, action="save", answers={"2": ["1", "0"]}))
+        assert save.status_code == 200, save.text
+        resumed = client.get(route + "/resume?expanded=true", headers=headers).json()
+        assert resumed["attempt_id"] == attempt
+        assert resumed["page"]["questions"][0]["values"] == ["1", "0"]
+        mobile.question_type = "ordering"
+        fallback = client.get(route + "/resume?expanded=true", headers=headers).json()["page"]
+        assert not fallback["editable"] and fallback["questions"][0]["text"] == question["text"]
+        assert fallback["attempt_url"] == page["attempt_url"]
+        mobile.quiz_attempts[headers["X-Moodle-Token"]]["state"] = "finished"
+        assert client.get(route + "/resume?expanded=true", headers=headers).status_code == 409
+        assert client.get(QUIZ, headers=headers).json()["state"] == "finished"
+        assert len(mobile.quiz_attempts) == 1
+
+
+def test_essay_preserves_saved_html_and_encodes_new_text():
+    previous = "<p>Mi respuesta original</p>"
+    markup = ('<div class="qtext">Explica el ciclo.</div><input type="hidden" name="q20:4_:sequencecheck" value="1">'
+              f'<textarea name="q20:4_answer">{escape(previous)}</textarea>'
+              '<input type="hidden" name="q20:4_answerformat" value="1">')
+    raw = {"slot": 4, "type": "essay", "html": markup}
+    question = read_question(raw, SITE, True)
+    assert question.kind == "essay" and question.current == ("Mi respuesta original",)
+    assert question.response(list(question.current))["q20:4_answer"] == previous
+    text = "Parte A < B\nSegunda línea"
+    wire = question.response([text])
+    assert wire["q20:4_answer"] == "Parte A &lt; B<br>Segunda línea" and wire["q20:4_answerformat"] == "1"
+    refreshed = read_question({**raw, "html": markup.replace(escape(previous), escape(wire["q20:4_answer"]))}, SITE, True)
+    assert QuizPage(3, None, 2, (refreshed,)).saved({4: [text]})
+    assert read_question({**raw, "html": markup + '<input name="q20:4_attachments">'}, SITE, True).kind == "external"
+
+
+def test_question_images_accept_only_safe_moodle_question_file_paths():
+    path = "/19/question/answer/20/2/ciclo.png"
+    image = question_image(SITE, SITE + "/webservice/pluginfile.php" + path + "?token=not-retained", "Figura")
+    assert image.url == SITE + "/webservice/pluginfile.php" + path
+    assert "url" not in image.public()
+    assert question_image(SITE, "https://other.example/pluginfile.php" + path, "") is None
+    assert question_image(SITE, "/pluginfile.php" + path.replace("question/answer", "mod_assign/intro"), "") is None
+    assert question_image(SITE, "/pluginfile.php" + path.replace("ciclo.png", "%2e%2e/ciclo.png"), "") is None
+
+
+def test_gapselect_and_numerical_unit_keep_the_order_of_moodle_fields():
+    hidden = '<input type="hidden" name="q20:4_:sequencecheck" value="1">'
+    options = '<option value="">Elige</option><option value="1">Una</option><option value="2" selected>Dos</option>'
+    gap = read_question({"slot": 4, "type": "gapselect", "html": hidden + (
+        f'<div class="qtext">Hay <select name="q20:4_p1">{options}</select> fases.</div>')}, SITE, True)
+    assert gap.kind == "matching" and "[Respuesta 1]" in gap.text
+    assert gap.response(["1"])["q20:4_p1"] == "2"
+    numeric = read_question({"slot": 4, "type": "numerical", "html": hidden + (
+        '<div class="qtext">¿Cuál es el volumen?</div><input type="text" name="q20:4_answer" value="8">'
+        f'<select name="q20:4_unit">{options}</select>')}, SITE, True)
+    assert numeric.kind == "numeric_unit" and numeric.current == ("8", "1")
+    assert numeric.response(["8", "1"]) == {"q20:4_:sequencecheck": "1", "q20:4_answer": "8", "q20:4_unit": "2"}
+    page = QuizPage(3, None, 2, (numeric,))
+    assert not page.saved({4: ["1", "8"]})

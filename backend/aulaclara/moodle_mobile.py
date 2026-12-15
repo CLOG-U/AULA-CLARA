@@ -219,9 +219,9 @@ class MoodleMobile:
                 "attachments": [file.metadata() for file in self.attachments(task)],
                 "moodle_url": f"{self.url}/mod/assign/view.php?id={module}" if type(module) is int and module > 0 else None}
 
-    async def download(self, token: str, attachment: Attachment) -> bytes:
-        if attachment.size is not None and attachment.size > MAX_DOWNLOAD_BYTES:
-            raise MoodleError(413, "El archivo supera 12 MB. Descárgalo desde Moodle.")
+    async def download(self, token: str, attachment: Attachment, *, max_bytes: int = MAX_DOWNLOAD_BYTES) -> bytes:
+        if attachment.size is not None and attachment.size > max_bytes:
+            raise MoodleError(413, f"El archivo supera {max_bytes // (1024 * 1024)} MB. Descárgalo desde Moodle.")
         try:
             async with self.limit, asyncio.timeout(14), httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
                 url = httpx.URL(attachment.url).copy_merge_params({"token": token})
@@ -231,8 +231,8 @@ class MoodleMobile:
                     response.raise_for_status()
                     data = bytearray()
                     async for chunk in response.aiter_bytes(chunk_size=65_536):
-                        if len(data) + len(chunk) > MAX_DOWNLOAD_BYTES:
-                            raise MoodleError(413, "El archivo supera 12 MB. Descárgalo desde Moodle.")
+                        if len(data) + len(chunk) > max_bytes:
+                            raise MoodleError(413, f"El archivo supera {max_bytes // (1024 * 1024)} MB. Descárgalo desde Moodle.")
                         data.extend(chunk)
                     html = response.headers.get("content-type", "").startswith("text/html")
                     if ((attachment.size is not None and len(data) != attachment.size)

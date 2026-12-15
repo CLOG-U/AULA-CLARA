@@ -1,9 +1,12 @@
 import asyncio
+from copy import deepcopy
 import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
+from html import escape
+from urllib.parse import urlencode
 
 from lxml import etree, html
 from pydantic import BaseModel
@@ -11,8 +14,10 @@ from pydantic import BaseModel
 from .moodle import MoodleError
 from .moodle_documents import plain_text
 from .moodle_mobile import MoodleMobile, date_from_moodle, indexed
+from .quiz_media import QuizImage, question_image
 
-MEDIA = ".//img | .//audio | .//video | .//iframe | .//svg | .//canvas"
+MEDIA = ".//img | .//audio | .//video | .//iframe | .//svg | .//canvas | .//object | .//embed"
+MAX_PAGE_IMAGES = 12
 
 
 class Quiz(BaseModel):
@@ -29,6 +34,29 @@ class Option:
     name: str
     value: str
     checked: bool
+    images: tuple[QuizImage, ...] = ()
+
+    def public(self):
+        return {"id": self.key, "text": self.label, "images": [image.public() for image in self.images]}
+
+
+@dataclass(frozen=True)
+class Selector:
+    name: str
+    label: str
+    options: tuple[Option, ...]
+    empty: str
+
+    def value(self, key: str) -> str:
+        if not key:
+            return self.empty
+        option = next((option for option in self.options if option.key == key), None)
+        if option is None:
+            raise MoodleError(422, "Elige una de las opciones que muestra Moodle.")
+        return option.value
+
+    def public(self):
+        return {"label": self.label, "options": [option.public() for option in self.options]}
 
 
 @dataclass(frozen=True)
@@ -42,19 +70,46 @@ class Question:
     sequence_name: str = ""
     sequence: str = ""
     answer_name: str = ""
+    selectors: tuple[Selector, ...] = ()
+    images: tuple[QuizImage, ...] = ()
+    answer_format: str | None = None
+    source_answer: str = ""
+    notice: str = ""
+
+    @property
+    def media(self) -> tuple[QuizImage, ...]:
+        return self.images + tuple(image for option in self.options for image in option.images)
+
+    @property
+    def can_suggest(self) -> bool:
+        return self.kind not in {"external", "description"} and not self.media
 
     def public(self) -> dict:
         return {"slot": self.slot, "number": self.number, "text": self.text, "kind": self.kind,
-                "options": [{"id": option.key, "text": option.label} for option in self.options], "values": self.current}
+                "options": [option.public() for option in self.options], "values": self.current,
+                "selectors": [selector.public() for selector in self.selectors], "images": [image.public() for image in self.images],
+                "notice": self.notice}
 
     def response(self, values: list[str]) -> dict[str, str]:
         def invalid():
             return MoodleError(422, "Revisa las respuestas de esta página antes de guardar.")
 
-        if self.kind == "text":
+        if self.kind in {"text", "essay"}:
             if len(values) > 1 or (values and len(values[0]) > 2_000):
                 raise invalid()
-            fields = {self.answer_name: values[0] if values else ""}
+            value = values[0] if values else ""
+            if self.answer_format == "1":
+                value = self.source_answer if (value,) == self.current else escape(value).replace("\n", "<br>")
+            fields = {self.answer_name: value}
+            if self.answer_format is not None:
+                fields[f"{self.answer_name}format"] = self.answer_format
+        elif self.kind in {"matching", "numeric_unit"}:
+            count = len(self.selectors) + (1 if self.answer_name else 0)
+            if len(values) != count or (self.answer_name and len(values[0]) > 2_000):
+                raise invalid()
+            fields = {self.answer_name: values[0]} if self.answer_name else {}
+            chosen = values[1:] if self.answer_name else values
+            fields.update({selector.name: selector.value(key) for selector, key in zip(self.selectors, chosen, strict=True)})
         elif self.kind in {"single", "multiple"}:
             selected = set(values)
             if len(selected) != len(values) or not selected <= {option.key for option in self.options}:
@@ -74,34 +129,93 @@ def by_class(element, name):
     return element.xpath(".//*[contains(concat(' ', normalize-space(@class), ' '), $name)]", name=f" {name} ")
 
 
-def visible_text(element):
-    return plain_text(html.tostring(element, encoding="unicode", with_tail=False))
+def visible_text(element, *, label_gaps: bool = False) -> str:
+    copy = deepcopy(element)
+    if label_gaps:
+        for index, node in enumerate(copy.xpath(".//select[@name]"), start=1):
+            node.tail = f" [Respuesta {index}] {node.tail or ''}"
+    for node in copy.xpath(".//select | .//textarea | .//button"):
+        node.drop_tree()
+    for node in copy.xpath(".//img[@alt]"):
+        node.tail = f" {node.get('alt')} {node.tail or ''}"
+    return plain_text(html.tostring(copy, encoding="unicode", with_tail=False))
 
 
-def read_question(raw: dict) -> Question:
+def collect_graphics(element, site_url: str, expanded: bool) -> tuple[tuple[QuizImage, ...], bool]:
+    images = []
+    nodes = element.xpath(MEDIA)
+    for node in nodes:
+        image = question_image(site_url, node.get("src", ""), node.get("alt", "")) if expanded and node.tag == "img" else None
+        if image is not None and len(images) < 4:
+            images.append(image)
+    return tuple(images), len(images) == len(nodes)
+
+
+def read_selectors(root, field_prefix: str, question_type: str):
+    selectors, current = [], []
+    for index, node in enumerate(root.xpath(".//select[@name][not(@disabled)]"), start=1):
+        name = node.get("name", "")
+        suffix = name.removeprefix(field_prefix)
+        if not name.startswith(field_prefix) or node.get("multiple") is not None:
+            return (), ()
+        if ((question_type == "match" and not re.fullmatch(r"sub\d+", suffix))
+                or (question_type == "gapselect" and not re.fullmatch(r"p\d+", suffix))
+                or (question_type == "numerical" and suffix != "unit")):
+            return (), ()
+        descriptions = node.get("aria-describedby", "").split()
+        stems = root.xpath(".//*[@id=$id]", id=descriptions[-1]) if descriptions else []
+        if not stems and question_type == "match":
+            stems = node.xpath("ancestor::tr[1]/td[1]")
+        if stems and stems[0].xpath(MEDIA):
+            return (), ()
+        label = visible_text(stems[0]) if stems else ("Unidad" if question_type == "numerical" else f"Respuesta {index}")
+        options = []
+        empty = ""
+        for option in node.xpath(".//option[@value][not(@disabled)]"):
+            value = option.get("value")
+            if value == "" or (question_type == "match" and value == "0"):
+                empty = value
+            else:
+                options.append(Option(str(len(options)), visible_text(option), name, value, option.get("selected") is not None))
+        if not 1 <= len(options) <= 40 or any(not option.label for option in options):
+            return (), ()
+        selectors.append(Selector(name, label, tuple(options), empty))
+        current.append(next((option.key for option in options if option.checked), ""))
+    if not 1 <= len(selectors) <= 39 or len({selector.name for selector in selectors}) != len(selectors):
+        return (), ()
+    return tuple(selectors), tuple(current)
+
+
+def read_question(raw: dict, site_url: str = "", expanded: bool = False) -> Question:
     slot = raw["slot"]
     number = str(raw.get("questionnumber", slot))
+    question_type = raw.get("type")
     fallback = Question(slot, number, "Esta pregunta se puede responder en Moodle.", "external")
     try:
         root = html.fragment_fromstring(raw.get("html", "")[:100_000], create_parent=True)
     except (etree.ParserError, ValueError):
         return fallback
     text_nodes = by_class(root, "qtext")
-    if not text_nodes or text_nodes[0].xpath(MEDIA):
+    if not text_nodes or raw.get("blockedbyprevious"):
         return fallback
-    question_text = visible_text(text_nodes[0])
-    if raw.get("type") == "description":
-        return Question(slot, number, question_text, "description")
-    if not question_text or raw.get("blockedbyprevious"):
+    question_text = visible_text(text_nodes[0], label_gaps=question_type == "gapselect")
+    images, supported_media = collect_graphics(text_nodes[0], site_url, expanded)
+    fallback = Question(slot, number, question_text or "Enunciado de Moodle", "external", images=images,
+                        notice="Para responder esta pregunta, abre la misma página en Moodle.")
+    if not supported_media or (not question_text and not images):
         return fallback
+    if question_type == "description":
+        return Question(slot, number, question_text, "description", images=images)
     prefix = re.compile(rf"q[0-9]+:{slot}_")
     sequence = next((node for node in root.xpath(".//input[@type='hidden'][@name]")
                      if prefix.match(node.get("name")) and node.get("name").endswith(":sequencecheck")), None)
     if sequence is None or not sequence.get("value", "").isdigit():
         return fallback
     sequence_name, sequence_value = sequence.get("name"), sequence.get("value")
+    field_prefix = sequence_name.removesuffix(":sequencecheck")
+    base = dict(slot=slot, number=number, text=question_text, sequence_name=sequence_name, sequence=sequence_value, images=images)
     answer_areas = by_class(root, "answer")
-    if raw.get("type") in {"multichoice", "truefalse"} and answer_areas:
+    if question_type in {"multichoice", "truefalse"} and answer_areas:
         options = []
         inputs = answer_areas[0].xpath(".//input[@type='radio' or @type='checkbox'][not(@disabled)]")
         types = {node.get("type") for node in inputs}
@@ -114,20 +228,45 @@ def read_question(raw: dict) -> Question:
                 labels = root.xpath(".//*[@id=$id]", id=node.get("aria-labelledby"))
             label_node = labels[0] if labels else node.getparent()
             label = visible_text(label_node)
-            if not name.startswith(sequence_name.removesuffix(":sequencecheck")) or not value or not label or label_node.xpath(MEDIA):
+            graphics, readable = collect_graphics(label_node, site_url, expanded)
+            if not name.startswith(field_prefix) or not value or (not label and not graphics) or not readable:
                 return fallback
-            options.append(Option(str(index), label, name, value, node.get("checked") is not None))
+            options.append(Option(str(index), label or f"Opción {index + 1}", name, value, node.get("checked") is not None, graphics))
         kind = "single" if types == {"radio"} else "multiple"
         names = {option.name for option in options}
         if len(names) != (1 if kind == "single" else len(options)):
             return fallback
-        return Question(slot, number, question_text, kind, tuple(options), tuple(o.key for o in options if o.checked),
-                        sequence_name, sequence_value)
-    if raw.get("type") in {"shortanswer", "numerical"} and not root.xpath(".//select"):
+        return Question(**base, kind=kind, options=tuple(options), current=tuple(o.key for o in options if o.checked))
+    if question_type in {"shortanswer", "numerical", "calculated", "calculatedsimple"}:
         fields = root.xpath(".//input[(@type='text' or @type='number') and not(@disabled)][@name]")
-        if len(fields) == 1 and fields[0].get("name").startswith(sequence_name.removesuffix(":sequencecheck")):
-            return Question(slot, number, question_text, "text", current=(fields[0].get("value", ""),),
-                            sequence_name=sequence_name, sequence=sequence_value, answer_name=fields[0].get("name"))
+        if len(fields) != 1 or fields[0].get("name") != f"{field_prefix}answer":
+            return fallback
+        number_radio = root.xpath(".//input[@type='radio' or @type='checkbox'][not(@disabled)]")
+        if number_radio:
+            return fallback
+        value = fields[0].get("value", "")
+        if not root.xpath(".//select"):
+            return Question(**base, kind="text", current=(value,), answer_name=fields[0].get("name"))
+        if expanded and question_type == "numerical":
+            selectors, selected = read_selectors(root, field_prefix, question_type)
+            if len(selectors) == 1:
+                return Question(**base, kind="numeric_unit", current=(value, *selected), answer_name=fields[0].get("name"),
+                                selectors=selectors)
+    if expanded and question_type in {"match", "gapselect"}:
+        selectors, selected = read_selectors(root, field_prefix, question_type)
+        if selectors:
+            return Question(**base, kind="matching", selectors=selectors, current=selected)
+    if expanded and question_type == "essay":
+        textareas = root.xpath(".//textarea[@name=$name][not(@disabled or @readonly)]", name=f"{field_prefix}answer")
+        extras = root.xpath(".//input[@name=$attachments or @name=$draft]", attachments=f"{field_prefix}attachments",
+                            draft=f"{field_prefix}answer:itemid")
+        formats = root.xpath(".//input[@name=$name]/@value | .//select[@name=$name]/option[@selected]/@value",
+                             name=f"{field_prefix}answerformat")
+        if len(textareas) == 1 and not extras and len(formats) == 1 and formats[0] in {"0", "1", "2", "4"}:
+            source = textareas[0].text_content()
+            text = plain_text(source) if formats[0] == "1" else source
+            return Question(**base, kind="essay", current=(text,), answer_name=f"{field_prefix}answer",
+                            answer_format=formats[0], source_answer=source)
     return fallback
 
 
@@ -137,11 +276,13 @@ class QuizPage:
     next_page: int | None
     previous: int | None
     questions: tuple[Question, ...]
+    attempt_url: str = ""
 
     @property
     def revision(self) -> str:
-        state = [(q.public(), q.sequence_name, q.sequence, q.answer_name,
-                  [(o.name, o.value) for o in q.options]) for q in self.questions]
+        state = [(q.public(), q.sequence_name, q.sequence, q.answer_name, q.answer_format, q.source_answer,
+                  [(o.name, o.value) for o in q.options],
+                  [(s.name, s.empty, [(o.key, o.value) for o in s.options]) for s in q.selectors]) for q in self.questions]
         return sha256(json.dumps(state, ensure_ascii=False).encode()).hexdigest()
 
     @property
@@ -150,7 +291,8 @@ class QuizPage:
 
     def public(self) -> dict:
         return {"page": self.index, "next_page": self.next_page, "previous_page": self.previous,
-                "editable": self.editable, "revision": self.revision, "questions": [q.public() for q in self.questions]}
+                "editable": self.editable, "revision": self.revision, "attempt_url": self.attempt_url,
+                "questions": [q.public() for q in self.questions]}
 
     def fields(self, answers: dict[int, list[str]]) -> dict[str, str]:
         questions = {q.slot: q for q in self.questions if q.kind != "description"}
@@ -169,8 +311,14 @@ class QuizPage:
             desired = answers.get(question.slot)
             if desired is None:
                 return False
-            if question.kind == "text":
-                if "".join(desired).strip() != "".join(question.current).strip():
+            if question.kind in {"text", "essay"}:
+                expected = "".join(desired).replace("\r\n", "\n")
+                if question.answer_format == "1":
+                    expected = plain_text(escape(expected).replace("\n", "<br>"))
+                if expected.strip() != "".join(question.current).replace("\r\n", "\n").strip():
+                    return False
+            elif question.kind in {"matching", "numeric_unit"}:
+                if tuple(value.strip() for value in desired) != tuple(value.strip() for value in question.current):
                     return False
             elif set(desired) != set(question.current):
                 return False
@@ -253,15 +401,31 @@ class MoodleQuizzes:
             raise MoodleError(409, "Moodle restringe este intento. Consulta el estado o ábrelo en Moodle.")
         return limits.get("endtime")
 
-    async def page(self, token: str, quiz: dict, attempt: dict, number: int) -> QuizPage:
+    async def page(self, token: str, quiz: dict, attempt: dict, number: int, *, expanded: bool = False) -> QuizPage:
         raw = await self.mobile.request(token, "mod_quiz_get_attempt_data", attemptid=attempt["id"], page=number)
         if raw.get("messages") or raw.get("warnings") or raw.get("attempt", {}).get("state") != "inprogress":
             raise MoodleError(409, "Moodle no confirmó que el intento siga abierto. Actualiza el cuestionario.")
         next_page = raw.get("nextpage", -1)
+        params = {"attempt": attempt["id"], "page": number}
+        if quiz.get("coursemodule"):
+            params["cmid"] = quiz["coursemodule"]
+        attempt_url = f"{self.mobile.url}/mod/quiz/attempt.php?{urlencode(params)}"
+        questions = []
+        images_left = MAX_PAGE_IMAGES
+        for raw_question in raw.get("questions", []):
+            question = read_question(raw_question, self.mobile.url, expanded)
+            if len(question.media) > images_left:
+                question = read_question(raw_question)
+            questions.append(question)
+            images_left -= len(question.media)
         return QuizPage(number, next_page if next_page >= 0 else None, number - 1 if number and quiz.get("navmethod") != "sequential" else None,
-                        tuple(read_question(question) for question in raw.get("questions", [])))
+                        tuple(questions), attempt_url)
 
-    async def start(self, token: str, quiz: dict) -> tuple[int, QuizPage, int | None]:
+    async def resume(self, token: str, quiz: dict, attempt: dict, *, expanded: bool = False) -> tuple[int, QuizPage, int | None]:
+        end_time = await self.ensure_access(token, quiz, attempt)
+        return attempt["id"], await self.page(token, quiz, attempt, attempt.get("currentpage", 0), expanded=expanded), end_time
+
+    async def start(self, token: str, quiz: dict, *, expanded: bool = False) -> tuple[int, QuizPage, int | None]:
         overview = await self.overview(token, quiz)
         if overview["can_resume"]:
             attempt = await self.owned_attempt(token, quiz, overview["attempt_id"])
@@ -272,5 +436,4 @@ class MoodleQuizzes:
                 raise MoodleError(409, "Moodle no abrió el intento. Actualiza el cuestionario para comprobar su estado.")
         else:
             raise MoodleError(409, overview["notice"] or "Moodle no permite abrir un nuevo intento en este momento.")
-        end_time = await self.ensure_access(token, quiz, attempt)
-        return attempt["id"], await self.page(token, quiz, attempt, attempt.get("currentpage", 0)), end_time
+        return await self.resume(token, quiz, attempt, expanded=expanded)

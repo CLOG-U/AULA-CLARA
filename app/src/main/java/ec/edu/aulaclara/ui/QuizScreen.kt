@@ -2,13 +2,16 @@ package ec.edu.aulaclara.ui
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -25,18 +28,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import ec.edu.aulaclara.data.remote.MoodleQuiz
+import ec.edu.aulaclara.data.remote.QuizAttempt
+import ec.edu.aulaclara.data.remote.QuizImage
 import ec.edu.aulaclara.data.remote.QuizQuestion
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -65,10 +77,24 @@ internal fun QuizRoute(quiz: MoodleQuiz?, vm: MoodleViewModel, onBack: () -> Uni
     var leaving by remember { mutableStateOf(false) }
     var confirmSubmission by rememberSaveable { mutableStateOf(false) }
     var confirmExit by rememberSaveable { mutableStateOf(false) }
+    var confirmBrowser by rememberSaveable { mutableStateOf(false) }
+    var confirmRefresh by rememberSaveable { mutableStateOf(false) }
+    var openedInMoodle by rememberSaveable { mutableStateOf(false) }
+    var refreshOnReturn by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val overview = current?.overview
     val attempt = current?.attempt
     val busy = state.busy
+    val pageLink = attempt?.page?.attemptUrl?.takeIf(String::isNotBlank)
+    val openMoodle: () -> Unit = {
+        val uri = Uri.parse(pageLink ?: overview?.moodleUrl.orEmpty())
+        if (uri.scheme == "https") {
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                openedInMoodle = attempt != null
+            } catch (_: ActivityNotFoundException) { vm.browserUnavailable() }
+        }
+    }
     val close: () -> Unit = {
         leaving = true
         vm.closeQuiz()
@@ -82,6 +108,19 @@ internal fun QuizRoute(quiz: MoodleQuiz?, vm: MoodleViewModel, onBack: () -> Uni
 
     LaunchedEffect(quiz, current == null, busy, leaving) {
         if (quiz != null && current == null && !busy && !leaving) vm.openQuiz(quiz)
+    }
+    LifecycleResumeEffect(quiz) {
+        if (openedInMoodle) {
+            openedInMoodle = false
+            refreshOnReturn = true
+        }
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(refreshOnReturn, busy) {
+        if (refreshOnReturn && !busy && attempt != null) {
+            refreshOnReturn = false
+            vm.refreshQuizAttempt()
+        }
     }
     BackHandler(onBack = leave)
 
@@ -97,13 +136,9 @@ internal fun QuizRoute(quiz: MoodleQuiz?, vm: MoodleViewModel, onBack: () -> Uni
             state.notice?.let { InfoBox(it) }
             if (state.needsLogin) PrimaryButton("Continuar con Microsoft", onLogin, enabled = !state.signingIn)
             if (overview != null) {
-                TextButton({
-                    val uri = Uri.parse(overview.moodleUrl)
-                    if (uri.scheme == "https") {
-                        try { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                        catch (_: ActivityNotFoundException) { vm.browserUnavailable() }
-                    }
-                }) { Text("Abrir cuestionario en Moodle") }
+                TextButton({ if (current?.changed == true) confirmBrowser = true else openMoodle() }, enabled = !busy) {
+                    Text(if (pageLink == null) "Abrir cuestionario en Moodle" else "Continuar esta página en Moodle")
+                }
             }
             if (attempt != null) {
                 val page = attempt.page
@@ -111,16 +146,24 @@ internal fun QuizRoute(quiz: MoodleQuiz?, vm: MoodleViewModel, onBack: () -> Uni
                 SectionLabel("Página ${page.index + 1}")
                 page.questions.forEach { question -> key(question.slot) {
                     QuizQuestionCard(question, current.answers[question.slot].orEmpty(), current.explanations[question.slot],
-                        page.editable && !busy) { vm.setQuizAnswer(question.slot, it) }
+                        page.editable && !busy, { image -> QuizImageView(quiz, attempt, image, vm) }) { vm.setQuizAnswer(question.slot, it) }
                 } }
                 if (page.editable) {
-                    OutlinedButton(vm::suggestQuizAnswers, enabled = !busy) { Text("Sugerir respuestas con IA") }
+                    if (page.questions.any { it.canSuggest }) {
+                        OutlinedButton(vm::suggestQuizAnswers, enabled = !busy) { Text("Sugerir respuestas con IA") }
+                    }
                     OutlinedButton({ vm.saveQuiz("save") }, enabled = !busy) { Text("Guardar respuestas") }
                     if (page.previous != null) TextButton({ vm.saveQuiz("previous") }, enabled = !busy) { Text("Página anterior") }
                     if (page.next != null) PrimaryButton("Guardar y avanzar", { vm.saveQuiz("next") }, enabled = !busy)
                     else PrimaryButton("Revisar envío", { confirmSubmission = true }, enabled = !busy)
-                } else InfoBox("Esta página incluye preguntas que se responden en el navegador de Moodle.")
-                if (state.error != null) TextButton({ vm.openQuiz(quiz) }, enabled = !busy) { Text("Consultar estado del intento") }
+                } else {
+                    InfoBox("Completa esta página en Moodle. Al regresar, Aula Clara consultará el mismo intento y su calificación cuando esté disponible.")
+                }
+                if (!page.editable || state.error != null) {
+                    TextButton({ if (current.changed) confirmRefresh = true else vm.refreshQuizAttempt() }, enabled = !busy) {
+                        Text("Actualizar intento")
+                    }
+                }
             } else {
                 if (overview?.description?.isNotBlank() == true) Text(overview.description)
                 overview?.notice?.takeIf(String::isNotBlank)?.let { InfoBox(it) }
@@ -152,18 +195,35 @@ internal fun QuizRoute(quiz: MoodleQuiz?, vm: MoodleViewModel, onBack: () -> Uni
             confirmButton = { TextButton({ confirmExit = false; vm.saveQuiz("save", close) }) { Text("Guardar y salir") } },
             dismissButton = { TextButton({ confirmExit = false; close() }) { Text("Descartar cambios") } })
     }
+    if (confirmBrowser) {
+        AlertDialog(onDismissRequest = { confirmBrowser = false }, title = { Text("Guardar antes de abrir Moodle") },
+            text = { Text("Guarda las respuestas de esta página para seguir con ellas en el navegador.") },
+            confirmButton = { TextButton({ confirmBrowser = false; vm.saveQuiz("save", openMoodle) }) { Text("Guardar y abrir Moodle") } },
+            dismissButton = { TextButton({ confirmBrowser = false }) { Text("Seguir aquí") } })
+    }
+    if (confirmRefresh) {
+        AlertDialog(onDismissRequest = { confirmRefresh = false }, title = { Text("Consultar respuestas guardadas") },
+            text = { Text("Al actualizar se descartarán los cambios de esta página que todavía no estén guardados en Moodle.") },
+            confirmButton = { TextButton({ confirmRefresh = false; vm.refreshQuizAttempt() }) { Text("Descartar y actualizar") } },
+            dismissButton = { TextButton({ confirmRefresh = false }) { Text("Seguir aquí") } })
+    }
 }
 
 @Composable
 private fun QuizQuestionCard(question: QuizQuestion, values: List<String>, explanation: String?, enabled: Boolean,
+                             imageContent: @Composable (QuizImage) -> Unit,
                              onChange: (List<String>) -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             if (question.kind != "description") SectionLabel("Pregunta ${question.number}")
-            Text(question.text)
+            if (question.text.isNotBlank()) Text(question.text)
+            question.images.forEach { imageContent(it) }
+            if (question.notice.isNotBlank()) Text(question.notice, style = MaterialTheme.typography.bodySmall)
             when (question.kind) {
-                "text" -> OutlinedTextField(values.firstOrNull().orEmpty(), { onChange(listOf(it.take(2_000))) },
-                    modifier = Modifier.fillMaxWidth().testTag("quiz_text_${question.slot}"), label = { Text("Respuesta") }, enabled = enabled)
+                "text", "essay" -> OutlinedTextField(values.firstOrNull().orEmpty(), { onChange(listOf(it.take(2_000))) },
+                    modifier = Modifier.fillMaxWidth().testTag("quiz_text_${question.slot}"), label = { Text("Respuesta") },
+                    maxLines = if (question.kind == "essay") 8 else 3, enabled = enabled)
+                "matching", "numeric_unit" -> QuizSelections(question, values, enabled, onChange)
                 "single", "multiple" -> {
                     val multiple = question.kind == "multiple"
                     question.options.forEach { option ->
@@ -174,7 +234,10 @@ private fun QuizQuestionCard(question: QuizQuestion, values: List<String>, expla
                             verticalAlignment = Alignment.CenterVertically) {
                             if (multiple) Checkbox(checked, { toggle() }, enabled = enabled)
                             else RadioButton(checked, toggle, enabled = enabled)
-                            Text(option.text)
+                            Column {
+                                Text(option.text)
+                                option.images.forEach { imageContent(it) }
+                            }
                         }
                     }
                     if (!multiple && values.isNotEmpty()) TextButton({ onChange(emptyList()) }, enabled = enabled) { Text("Borrar respuesta") }
@@ -182,5 +245,51 @@ private fun QuizQuestionCard(question: QuizQuestion, values: List<String>, expla
             }
             explanation?.let { InfoBox(it) }
         }
+    }
+}
+
+@Composable
+private fun QuizSelections(question: QuizQuestion, values: List<String>, enabled: Boolean, onChange: (List<String>) -> Unit) {
+    val offset = if (question.kind == "numeric_unit") 1 else 0
+    val answers = List(question.selectors.size + offset) { values.getOrElse(it) { "" } }
+    fun change(index: Int, answer: String) = onChange(answers.mapIndexed { i, previous -> if (i == index) answer else previous })
+    if (offset == 1) {
+        OutlinedTextField(answers[0], { change(0, it.take(2_000)) }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Respuesta numérica") }, singleLine = true, enabled = enabled)
+    }
+    question.selectors.forEachIndexed { index, selector ->
+        val position = index + offset
+        val selected = selector.options.firstOrNull { it.id == answers[position] }?.text ?: "Elige una opción"
+        if (enabled) {
+            ChoiceField(selector.label, selected, listOf("Elige una opción") + selector.options.map { it.text },
+                { choice -> change(position, selector.options.getOrNull(choice - 1)?.id.orEmpty()) })
+        } else Text("${selector.label} · $selected")
+    }
+}
+
+@Composable
+private fun QuizImageView(quiz: MoodleQuiz, attempt: QuizAttempt, image: QuizImage, vm: MoodleViewModel) {
+    val result by produceState<Pair<Boolean, ImageBitmap?>>(false to null, attempt.id, attempt.page.index, image.id) {
+        value = false to null
+        val data = vm.loadQuizImage(quiz, attempt, image)
+        val bitmap = data?.let { bytes ->
+            withContext(Dispatchers.Default) {
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                if (options.outWidth <= 0 || options.outHeight <= 0) return@withContext null
+                options.inSampleSize = 1
+                while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 1_000) options.inSampleSize *= 2
+                options.inJustDecodeBounds = false
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+            }
+        }
+        value = true to bitmap
+    }
+    val (loaded, bitmap) = result
+    when {
+        !loaded -> Text("Cargando imagen de Moodle…", style = MaterialTheme.typography.bodySmall)
+        bitmap == null -> Text("Abre esta página en Moodle para ver la imagen.", style = MaterialTheme.typography.bodySmall)
+        else -> Image(bitmap, image.caption.ifBlank { "Imagen de la pregunta" }, Modifier.fillMaxWidth().heightIn(max = 300.dp),
+            contentScale = ContentScale.Fit)
     }
 }
