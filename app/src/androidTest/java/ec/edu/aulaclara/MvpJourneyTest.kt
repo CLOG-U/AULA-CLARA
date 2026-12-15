@@ -11,12 +11,14 @@ import android.os.Build
 import android.os.PatternMatcher
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import ec.edu.aulaclara.data.remote.MOODLE_CALLBACK
 import ec.edu.aulaclara.data.remote.MoodleApi
 import ec.edu.aulaclara.data.remote.MoodleSessionStore
 import ec.edu.aulaclara.di.AulaClaraApplication
+import ec.edu.aulaclara.ui.MoodleViewModel
 import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
@@ -244,7 +246,9 @@ class MvpJourneyTest {
         try {
             ui.waitUntil(25_000) { ui.onAllNodesWithText(expected, substring = substring).fetchSemanticsNodes().isNotEmpty() }
         } catch (error: ComposeTimeoutException) {
-            throw AssertionError("Expected '$expected' in the emulator.\n${ui.onRoot().printToString()}", error)
+            val quiz = ui.runOnIdle { ViewModelProvider(ui.activity)[MoodleViewModel::class.java].state.value }
+            val state = "busy=${quiz.busy}, page=${quiz.quiz?.attempt?.page?.index}, error=${quiz.error}"
+            throw AssertionError("Expected '$expected' in the emulator ($state).\n${ui.onRoot().printToString()}", error)
         }
     }
 

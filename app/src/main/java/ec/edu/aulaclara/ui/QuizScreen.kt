@@ -86,7 +86,7 @@ internal fun QuizRoute(quiz: MoodleQuiz?, vm: MoodleViewModel, onBack: () -> Uni
     val context = LocalContext.current
     val overview = current?.overview
     val attempt = current?.attempt
-    val scrollState = key(attempt?.page?.index) { rememberScrollState() }
+    val scrollState = rememberScrollState()
     val busy = state.busy
     val pageLink = attempt?.page?.attemptUrl?.takeIf(String::isNotBlank)
     val openMoodle: () -> Unit = {
@@ -112,6 +112,7 @@ internal fun QuizRoute(quiz: MoodleQuiz?, vm: MoodleViewModel, onBack: () -> Uni
     LaunchedEffect(quiz, current == null, busy, leaving) {
         if (quiz != null && current == null && !busy && !leaving) vm.openQuiz(quiz)
     }
+    LaunchedEffect(attempt?.page?.index) { scrollState.scrollTo(0) }
     LifecycleResumeEffect(quiz) {
         if (openedInMoodle) {
             openedInMoodle = false
