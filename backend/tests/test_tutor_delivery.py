@@ -115,6 +115,12 @@ def test_student_can_choose_different_outputs_on_the_same_task(tmp_path):
         assert generated.status_code == 200, generated.text
         assert generated.json()["remaining"] == 2
         assert tutor.profiles == [profile, profile]
+        unsupported = client.post("/v2/tutor/1", json={
+            **request, "output_format": "solicitado", "prompt": "Genera un PPTX.",
+        }, headers=headers)
+        assert unsupported.status_code == 200, unsupported.text
+        assert unsupported.json()["document"] is None
+        assert "Word" in unsupported.json()["answer"]
         archive = generated.json()["document"]
         path = f"{ASSIGNMENT}/documents/{archive['id']}"
         contents = client.get(path + "/file", headers=headers)

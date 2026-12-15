@@ -295,7 +295,7 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
             raise HTTPException(502, str(error)) from None
         document = None
         if answer:
-            if body.mode == "generar":
+            if body.mode == "generar" and answer.kind != "message":
                 document = await run_in_threadpool(documents.store, owner, body.course_id, assignment_id,
                                                    task.title, answer)
             await run_in_threadpool(institutional.save_answer, owner, assignment_id, document["body"] if document else answer.text)

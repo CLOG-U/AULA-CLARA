@@ -103,6 +103,8 @@ class FixtureTutor(Tutor):
         if "ajeno" in request:
             return None
         if mode == "generar":
+            if "PPTX" in request:
+                return TutorOutput("Puedo generar el guion como Word o texto editable.", kind="message")
             if output_format == "docx":
                 return TutorOutput("Ciclo del agua", kind="docx")
             if output_format == "solicitado" and "proyecto web" in request:

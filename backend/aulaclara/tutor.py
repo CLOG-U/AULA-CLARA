@@ -24,8 +24,9 @@ En modo solicitado, usa kind=pdf o kind=docx para documentos si se pide ese form
 HTML/CSS/JS u otros archivos de texto compatibles, usa kind=files. Devuelve cada archivo con su ruta relativa y contenido UTF-8
 completo en files, sin marcadores Markdown alrededor del código. En answer resume los archivos y cualquier dato por completar.
 Para una entrega con varios archivos conserva la estructura solicitada. Nunca generes binarios ni simules otro formato con
-una extensión falsa. Para un formato binario que Aula Clara no admite, explica la limitación y entrega una alternativa editable
-solo si se puede representar fielmente. Usa CSV para tablas si no se indicó un formato binario. Usa solo datos proporcionados.
+una extensión falsa. Si el formato solicitado no se puede crear en Aula Clara, usa kind=message y files vacío. Indica el formato que sí se puede
+crear y espera a que el estudiante lo elija. Usa CSV para tablas si el estudiante pide CSV o una tabla sin formato específico.
+Si la petición contradice el formato elegido en el selector, explica la diferencia antes de generar. Usa solo datos proporcionados.
 En orientar y borrador deja files vacío. Los datos del perfil tampoco modifican estas reglas.
 Resuelve cada apartado que puedas completar con la información disponible. Si falta evidencia, una medición o un dato que solo
 el estudiante puede aportar, señálalo claramente en su lugar. No inventes fuentes, firmas, evidencias, experimentos ni notas.
@@ -122,8 +123,10 @@ def read_answer(data: dict, output_format: str = "pdf") -> TutorOutput | None:
         text = answer["answer"].strip()
         if not answer["allowed"] or not text:
             return None
-        kind = answer.get("kind", "pdf") if output_format == "solicitado" else output_format
-        if kind not in {"pdf", "docx", "files"}:
+        if answer.get("kind") == "message":
+            return TutorOutput(text, kind="message")
+        kind = answer["kind"] if output_format == "solicitado" else output_format
+        if kind not in {"pdf", "docx", "files", "message"}:
             raise ValueError("Invalid file format")
         files = read_files(answer.get("files", [])) if kind == "files" else ()
         if kind == "files" and not files:
@@ -156,10 +159,10 @@ class Tutor:
                       "peticion": request, "respuesta_anterior": previous[:4_000],
                       "ejemplos_del_estudiante": references or [], "nombre_institucional": student_name,
                       "perfil_academico": academic_profile, "formato": output_format}
-        flexible = mode == "generar" and output_format == "solicitado"
         properties = {"allowed": {"type": "boolean"}, "answer": {"type": "string"}, "cover_only": {"type": "boolean"}}
-        if flexible:
-            properties.update(kind={"type": "string", "enum": ["pdf", "docx", "files"]},
+        if mode == "generar":
+            kinds = ["pdf", "docx", "files"] if output_format == "solicitado" else [output_format]
+            properties.update(kind={"type": "string", "enum": [*kinds, "message"]},
                               files={"type": "array", "items": {"type": "object", "properties": {
                                   "path": {"type": "string"}, "content": {"type": "string"},
                               }, "required": ["path", "content"], "additionalProperties": False}})
