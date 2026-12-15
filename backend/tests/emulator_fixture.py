@@ -8,7 +8,7 @@ from zipfile import ZipFile
 from aulaclara.api import create_app
 from aulaclara.moodle import Moodle, MoodleError
 from aulaclara.moodle_mobile import Assignment, Course, Identity, MoodleMobile, Snapshot
-from aulaclara.tutor import Tutor, TutorOutput
+from aulaclara.tutor import Tutor, TutorOutput, WorkFile
 
 SITE = "https://moodle.example.com"
 
@@ -66,7 +66,7 @@ class FixtureMoodleMobile(MoodleMobile):
         return fixture_archive()
 
     async def upload_draft(self, token, filename, content):
-        assert content.startswith(b"%PDF-")
+        assert content.startswith(b"%PDF-" if filename.endswith(".pdf") else b"PK")
         self.uploads += 1
         self.drafts[(token, self.uploads)] = {"filename": filename, "filesize": len(content)}
         return self.uploads
@@ -94,12 +94,22 @@ class FixtureTutor(Tutor):
     def __init__(self):
         super().__init__("fixture", "fixture")
         self.requests = []
+        self.profiles = []
 
-    async def answer(self, task, mode, request, previous, *, references=None, student_name=None):
+    async def answer(self, task, mode, request, previous, *, references=None, student_name=None,
+                     academic_profile=None, output_format="pdf"):
+        self.profiles.append(academic_profile)
         self.requests.append((task, mode, request, references))
         if "ajeno" in request:
             return None
         if mode == "generar":
+            if output_format == "docx":
+                return TutorOutput("Ciclo del agua", kind="docx")
+            if output_format == "solicitado" and "proyecto web" in request:
+                return TutorOutput("Material interactivo sobre el ciclo del agua.", kind="files", files=(
+                    WorkFile("index.html", "<h1>Ciclo del agua</h1>"),
+                    WorkFile("estilos/base.css", "h1 { color: teal; }"),
+                ))
             return TutorOutput(f"# Portada de prueba\n{student_name}\nCiclo del agua", cover_only=True)
         return TutorOutput("Borrador de prueba sobre el ciclo del agua.")
 

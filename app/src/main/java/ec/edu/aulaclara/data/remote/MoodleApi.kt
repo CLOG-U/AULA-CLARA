@@ -44,10 +44,20 @@ internal data class MoodleReference(val id: String, val name: String, val excerp
     }
 }
 
-internal data class TutorDocument(val id: String, val fileName: String, val body: String, val status: String, val notice: String) {
+internal data class TutorDocument(
+    val id: String,
+    val fileName: String,
+    val body: String,
+    val status: String,
+    val notice: String,
+    val mimeType: String,
+) {
+    val isPdf get() = mimeType == "application/pdf"
+
     companion object {
         fun from(data: JSONObject) = TutorDocument(data.getString("id"), data.getString("filename"),
-            data.getString("body"), data.getString("status"), data.optString("notice"))
+            data.getString("body"), data.getString("status"), data.optString("notice"),
+            data.optString("mime_type", "application/pdf"))
     }
 }
 
@@ -100,7 +110,7 @@ internal class MoodleApi(private val baseUrl: String) {
     suspend fun snapshot(login: MoodleLogin): JSONObject = request("GET", "/v2/moodle/snapshot", login = login)
 
     suspend fun tutorDetails(login: MoodleLogin, task: MoodleTask): TutorDetails {
-        val details = request("GET", "/v2/tutor/${task.id}?course_id=${task.courseId}", login = login)
+        val details = request("GET", "/v2/tutor/${task.id}?course_id=${task.courseId}&flexible=true", login = login)
         val attachments = details.optJSONArray("attachments")?.objects().orEmpty().map {
             MoodleAttachment(it.getString("id"), it.getString("name"))
         }
@@ -109,9 +119,12 @@ internal class MoodleApi(private val baseUrl: String) {
             details.optJSONArray("references")?.objects().orEmpty().map(MoodleReference::from), details.optString("description"))
     }
 
-    suspend fun tutorAnswer(login: MoodleLogin, task: MoodleTask, mode: String, prompt: String): TutorStatus =
-        TutorStatus.from(request("POST", "/v2/tutor/${task.id}",
-            JSONObject().put("course_id", task.courseId).put("mode", mode).put("prompt", prompt), login))
+    suspend fun tutorAnswer(
+        login: MoodleLogin, task: MoodleTask, mode: String, prompt: String,
+        outputFormat: String, profile: AcademicPreferences?,
+    ): TutorStatus = TutorStatus.from(request("POST", "/v2/tutor/${task.id}",
+        JSONObject().put("course_id", task.courseId).put("mode", mode).put("prompt", prompt)
+            .put("output_format", outputFormat).put("academic_profile", profile?.toJson()), login))
 
     suspend fun logout(login: MoodleLogin) {
         request("POST", "/v1/auth/logout", login = login)
@@ -129,8 +142,9 @@ internal class MoodleApi(private val baseUrl: String) {
         request("DELETE", assignmentPath(task) + "/references/${reference.id}", login = login)
     }
 
-    suspend fun documentPdf(login: MoodleLogin, task: MoodleTask, document: TutorDocument): ByteArray =
-        exchange("GET", documentPath(task, document) + "/pdf", null, login, "application/pdf") { connection ->
+    suspend fun documentFile(login: MoodleLogin, task: MoodleTask, document: TutorDocument): ByteArray =
+        exchange("GET", documentPath(task, document) + if (document.isPdf) "/pdf" else "/file",
+            null, login, document.mimeType) { connection ->
             connection.inputStream.use { it.readBytes() }
         }
 

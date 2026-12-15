@@ -12,9 +12,26 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
+internal data class AcademicPreferences(val studies: String, val typicalWork: String) {
+    fun toJson(): JSONObject = JSONObject().put("studies", studies).put("typical_work", typicalWork)
+}
+
 internal class MoodleSessionStore(context: Context) {
     private val preferences = context.getSharedPreferences("aula-clara-moodle", Context.MODE_PRIVATE)
     private val alias = "aulaclara-moodle-session"
+    private val profiles = context.getSharedPreferences("aula-clara-perfil-academico", Context.MODE_PRIVATE)
+
+    fun academicProfile(account: String): AcademicPreferences? =
+        profiles.getString(account, null)?.let { raw ->
+            runCatching {
+                val data = JSONObject(raw)
+                AcademicPreferences(data.getString("studies"), data.getString("typical_work"))
+            }.getOrNull()
+        }
+
+    fun saveAcademicProfile(account: String, profile: AcademicPreferences) {
+        profiles.edit().putString(account, profile.toJson().toString()).apply()
+    }
 
     // Persists the one-use challenge across leaving and re-entering the app in the browser.
     var pendingLogin: MoodleLoginChallenge?

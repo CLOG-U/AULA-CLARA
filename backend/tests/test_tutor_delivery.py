@@ -1,5 +1,8 @@
 from io import BytesIO
 from urllib.parse import quote
+from zipfile import ZipFile
+
+from docx import Document
 
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
@@ -91,3 +94,40 @@ def test_existing_moodle_work_stays_intact_when_a_pdf_is_confirmed(tmp_path):
         result = client.post(path + "/submit", json={"statement_digest": statement["digest"]}, headers=headers).json()
         assert result["status"] == "ready" and "ya tiene contenido" in result["notice"]
         assert mobile.uploads == 0 and mobile.submissions[("A" * 32, 1)] == existing
+
+
+def test_student_can_choose_different_outputs_on_the_same_task(tmp_path):
+    tutor = FixtureTutor()
+    profile = {"studies": "Licenciatura en educación", "typical_work": "Informes de aula"}
+    with TestClient(fixture_app(f"sqlite:///{tmp_path / 'accounts.db'}", tutor)) as client:
+        _, headers = finish_login(client, launch_login(client))
+        request = {"course_id": 7, "mode": "generar", "academic_profile": profile}
+        editable = client.post("/v2/tutor/1", json={**request, "output_format": "docx"}, headers=headers)
+        assert editable.status_code == 200, editable.text
+        word = editable.json()["document"]
+        assert word["filename"].endswith(".docx")
+        response = client.get(f"{ASSIGNMENT}/documents/{word['id']}/file", headers=headers)
+        assert "Ciclo del agua" in [p.text for p in Document(BytesIO(response.content)).paragraphs]
+
+        generated = client.post("/v2/tutor/1", json={
+            **request, "output_format": "solicitado", "prompt": "Haz un proyecto web sobre el ciclo del agua.",
+        }, headers=headers)
+        assert generated.status_code == 200, generated.text
+        assert generated.json()["remaining"] == 2
+        assert tutor.profiles == [profile, profile]
+        archive = generated.json()["document"]
+        path = f"{ASSIGNMENT}/documents/{archive['id']}"
+        contents = client.get(path + "/file", headers=headers)
+        assert contents.headers["content-type"] == "application/zip"
+        with ZipFile(BytesIO(contents.content)) as files:
+            assert files.namelist() == ["index.html", "estilos/base.css"]
+            assert files.read("index.html") == b"<h1>Ciclo del agua</h1>"
+        assert client.get("/v2/tutor/1?course_id=7&flexible=true", headers=headers).json()["document"]["id"] == archive["id"]
+        assert client.get("/v2/tutor/1?course_id=7", headers=headers).json()["document"] is None
+        assert client.get(path + "/pdf", headers=headers).status_code == 415
+        _, another = finish_login(client, launch_login(client, "B"))
+        assert client.get(path + "/file", headers=another).status_code == 404
+
+        declaration = client.get(path + "/requirements", headers=headers).json()["declaration"]
+        result = client.post(path + "/submit", json={"statement_digest": declaration["digest"]}, headers=headers)
+        assert result.json()["status"] == "submitted"

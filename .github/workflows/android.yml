@@ -31,6 +31,7 @@ jobs:
         working-directory: backend
         run: |
           uv sync --locked
+          uv run --locked pytest -q
           DATABASE_URL="sqlite:///$RUNNER_TEMP/aula-clara-emulator.db" \
             uv run --locked python -m uvicorn emulator_fixture:app --factory --app-dir tests --port 8000 > "$RUNNER_TEMP/aula-api.log" 2>&1 &
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/health

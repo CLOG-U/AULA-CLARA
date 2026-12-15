@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timezone
 from hashlib import sha256
+from mimetypes import guess_type
 from pathlib import PurePosixPath
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunsplit
 
@@ -252,7 +253,7 @@ class MoodleMobile:
         try:
             async with self.limit, httpx.AsyncClient(timeout=18, follow_redirects=False) as client:
                 response = await client.post(f"{self.url}/webservice/upload.php", data={"token": token},
-                                             files={"file": (filename, content, "application/pdf")})
+                                             files={"file": (filename, content, guess_type(filename)[0] or "application/octet-stream")})
                 response.raise_for_status()
                 data = response.json()
             if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
@@ -262,7 +263,7 @@ class MoodleMobile:
                     return result["itemid"]
         except (httpx.HTTPError, ValueError):
             pass
-        raise MoodleError(502, "Moodle no confirmó la carga del PDF.")
+        raise MoodleError(502, "Moodle no confirmó la carga del archivo.")
 
     async def archive_preview(self, data: bytes) -> list[dict[str, str]]:
         async with self.document_slots:

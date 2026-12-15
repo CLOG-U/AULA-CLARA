@@ -9,6 +9,7 @@ import androidx.core.util.writeBytes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ec.edu.aulaclara.data.AgendaRepository
+import ec.edu.aulaclara.data.remote.AcademicPreferences
 import ec.edu.aulaclara.data.remote.ApiError
 import ec.edu.aulaclara.data.remote.MoodleApi
 import ec.edu.aulaclara.data.remote.MoodleArchiveEntry
@@ -174,6 +175,12 @@ internal class MoodleViewModel(
 
     fun closePdf() = mutableState.update { it.copy(tutor = it.tutor?.copy(pdfPreview = null)) }
 
+    fun academicProfile(account: String): AcademicPreferences? = store.academicProfile(account)
+
+    fun saveAcademicProfile(account: String, profile: AcademicPreferences) {
+        if (agenda.value.session?.institutionalId == account) store.saveAcademicProfile(account, profile)
+    }
+
     fun addReferences(uris: List<Uri>, resolver: ContentResolver) {
         val task = state.value.tutor?.task ?: return
         if (uris.isEmpty()) return
@@ -239,17 +246,17 @@ internal class MoodleViewModel(
         perform { login -> showPdf(login, task, document) }
     }
 
-    fun savePdf(document: TutorDocument, destination: Uri, resolver: ContentResolver) {
+    fun saveDocument(document: TutorDocument, destination: Uri, resolver: ContentResolver) {
         val task = state.value.tutor?.task ?: return
         perform { login ->
-            val file = localPdf(login, task, document)
+            val file = localDocument(login, task, document)
             if (!viewing(login, task)) return@perform
             withContext(Dispatchers.IO) {
                 val output = resolver.openOutputStream(destination)
                     ?: throw ApiError(422, "No se pudo abrir el destino del archivo.")
                 output.use { target -> file.inputStream().use { it.copyTo(target) } }
             }
-            if (viewing(login, task)) mutableState.update { it.copy(notice = "Se guardó el PDF.") }
+            if (viewing(login, task)) mutableState.update { it.copy(notice = "Se guardó el archivo.") }
         }
     }
 
@@ -273,7 +280,7 @@ internal class MoodleViewModel(
                 api.submitDocument(login, tutor.task, review.document, review.declaration)
             } catch (error: Exception) {
                 updateTutor(login, tutor.task) {
-                    it.copy(document = review.document.copy(status = "pending", notice = "El PDF sigue guardado en Aula Clara."))
+                    it.copy(document = review.document.copy(status = "pending", notice = "El archivo sigue guardado en Aula Clara."))
                 }
                 throw error
             }
@@ -286,10 +293,10 @@ internal class MoodleViewModel(
         }
     }
 
-    fun tutorAnswer(mode: String, prompt: String) {
+    fun tutorAnswer(mode: String, prompt: String, outputFormat: String = "pdf") {
         val task = state.value.tutor?.task ?: return
         perform { login ->
-            val status = api.tutorAnswer(login, task, mode, prompt)
+            val status = api.tutorAnswer(login, task, mode, prompt, outputFormat, academicProfile(login.profile.id))
             if (agenda.value.session?.institutionalId != login.profile.id) return@perform
             val catalog = MoodleCatalog.load(agenda.value.moodleCache)
             if (catalog != null) repository.saveMoodleCache(login.profile.id, catalog.withRemaining(status.remaining))
@@ -297,33 +304,34 @@ internal class MoodleViewModel(
                 tutor.copy(quota = status, answer = status.answer, document = status.document ?: tutor.document)
             }
             if (mode == "generar" && viewing(login, task)) {
-                status.document?.let { showPdf(login, task, it) }
+                status.document?.takeIf { it.isPdf }?.let { showPdf(login, task, it) }
             }
         }
     }
 
     private suspend fun showPdf(login: MoodleLogin, task: MoodleTask, document: TutorDocument) {
-        val file = localPdf(login, task, document)
+        val file = localDocument(login, task, document)
         updateTutor(login, task) { tutor ->
             if (tutor.document?.id == document.id) tutor.copy(pdfPreview = file) else tutor
         }
     }
 
-    private suspend fun localPdf(login: MoodleLogin, task: MoodleTask, document: TutorDocument): File =
+    private suspend fun localDocument(login: MoodleLogin, task: MoodleTask, document: TutorDocument): File =
         withContext(Dispatchers.IO) {
             val owner = login.profile.id
             check(owner.matches(pdfId) && document.id.matches(pdfId))
-            val file = File(cacheDir, "tutor-pdf/$owner/${document.id}.pdf")
+            val path = if (document.isPdf) "tutor-pdf/$owner/${document.id}.pdf" else "tutor-files/$owner/${document.id}"
+            val file = File(cacheDir, path)
             if (file.isFile && file.length() > 0) return@withContext file
             try {
-                val data = api.documentPdf(login, task, document)
-                if (data.size < pdfHeader.size || !pdfHeader.indices.all { data[it] == pdfHeader[it] }) {
+                val data = api.documentFile(login, task, document)
+                if (document.isPdf && (data.size < pdfHeader.size || !pdfHeader.indices.all { data[it] == pdfHeader[it] })) {
                     throw ApiError(502, "El archivo recibido no se pudo leer como PDF.")
                 }
                 AtomicFile(file).writeBytes(data)
             } catch (error: IOException) {
                 if (error is ApiError) throw error
-                throw ApiError(503, "La entrega está guardada en Aula Clara. Vuelve a intentar abrir el PDF.")
+                throw ApiError(503, "La entrega está guardada en Aula Clara. Vuelve a intentar descargar el archivo.")
             }
             file
         }

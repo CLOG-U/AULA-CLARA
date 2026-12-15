@@ -10,17 +10,17 @@ from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, EmailStr, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
 from sqlalchemy import text
 
 from .accounts import Accounts, metadata
 from .institutional import InstitutionalAccounts
 from .moodle import Moodle, MoodleCredentials, MoodleError, TaskPreview
-from .moodle_delivery import check_file_submission, declaration, deliver_pdf
+from .moodle_delivery import check_file_submission, declaration, deliver_file
 from .moodle_mobile import Instructions, MoodleMobile, mobile_tool
 from .openai_access import DEFAULT_MODEL, check_model_access
 from .tutor import Tutor, TutorUnavailable
-from .tutor_documents import TutorDocuments, public_document
+from .tutor_documents import TutorDocuments, file_type, public_document
 from .tutor_references import TutorReferences, reference_name
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -44,10 +44,19 @@ class InstitutionalCallback(BaseModel):
     result: SecretStr = Field(min_length=1, max_length=512)
 
 
+class AcademicProfile(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    studies: str = Field(min_length=2, max_length=120)
+    typical_work: str = Field(min_length=2, max_length=300)
+
+
 class TutorMessage(BaseModel):
     course_id: int = Field(gt=0)
     mode: Literal["orientar", "borrador", "generar"]
     prompt: str = Field(default="", max_length=4_000)
+    academic_profile: AcademicProfile | None = None
+    output_format: Literal["pdf", "docx", "solicitado"] = "pdf"
 
 
 class DeliveryConfirmation(BaseModel):
@@ -215,7 +224,8 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
         return {**data, "remaining": quota["remaining"]}
 
     @app.get("/v2/tutor/{assignment_id}")
-    async def tutor_status(assignment_id: PositiveId, course_id: int | None = None, session=Depends(institutional_session)):
+    async def tutor_status(assignment_id: PositiveId, course_id: int | None = None, flexible: bool = False,
+                           session=Depends(institutional_session)):
         owner, credential, _ = session
         quota = await run_in_threadpool(institutional.tutor_status, owner, assignment_id)
         if course_id is None:
@@ -227,7 +237,7 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
         except MoodleError as error:
             raise moodle_http_error(error) from None
         files = await run_in_threadpool(references.for_task, owner, course_id, assignment_id)
-        document = await run_in_threadpool(documents.latest, owner, course_id, assignment_id)
+        document = await run_in_threadpool(documents.latest, owner, course_id, assignment_id, not flexible)
         return {**quota, **data, "references": files, "document": document}
 
     @app.get("/v2/moodle/courses/{course_id}/assignments/{assignment_id}/attachments/{attachment_id}")
@@ -277,7 +287,8 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
             student = (await mobile.identity(credential)).name if body.mode == "generar" else None
             previous = await run_in_threadpool(institutional.reserve_tutor_task, owner, assignment_id)
             answer = await tutor.answer(task, body.mode, body.prompt.strip(), previous,
-                                        references=examples, student_name=student)
+                                        references=examples, student_name=student, output_format=body.output_format,
+                                        academic_profile=body.academic_profile.model_dump() if body.academic_profile else None)
         except MoodleError as error:
             raise moodle_http_error(error) from None
         except TutorUnavailable as error:
@@ -286,8 +297,8 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
         if answer:
             if body.mode == "generar":
                 document = await run_in_threadpool(documents.store, owner, body.course_id, assignment_id,
-                                                   task.title, answer.text, answer.cover_only)
-            await run_in_threadpool(institutional.save_answer, owner, assignment_id, answer.text)
+                                                   task.title, answer)
+            await run_in_threadpool(institutional.save_answer, owner, assignment_id, document["body"] if document else answer.text)
         quota = await run_in_threadpool(institutional.tutor_status, owner, assignment_id)
         return {**quota, "accepted": bool(answer), "document": document,
                 "answer": answer.text if answer else "Puedo ayudarte a preparar la entrega de esta tarea de Moodle."}
@@ -319,15 +330,19 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
 
     document_route = "/v2/moodle/courses/{course_id}/assignments/{assignment_id}/documents/{document_id}"
 
+    @app.get(document_route + "/file")
     @app.get(document_route + "/pdf")
-    def document_pdf(course_id: PositiveId, assignment_id: PositiveId, document_id: AttachmentId,
-                     session=Depends(institutional_session)):
+    def document_file(course_id: PositiveId, assignment_id: PositiveId, document_id: AttachmentId,
+                      request: Request, session=Depends(institutional_session)):
         try:
             document = documents.get(session[0], course_id, assignment_id, document_id)
         except MoodleError as error:
             raise moodle_http_error(error) from None
+        media_type = file_type(document["filename"])
+        if request.url.path.endswith("/pdf") and media_type != "application/pdf":
+            raise HTTPException(415, "Esta entrega está disponible en otro formato.")
         response = attachment_response(document["filename"], document["pdf"])
-        response.headers["Content-Type"] = "application/pdf"
+        response.headers["Content-Type"] = media_type
         return response
 
     @app.get(document_route + "/requirements")
@@ -336,7 +351,7 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
         try:
             document = await run_in_threadpool(documents.get, session[0], course_id, assignment_id, document_id)
             task = await mobile.assignment(session[1], course_id, assignment_id)
-            check_file_submission(task, len(document["pdf"]))
+            check_file_submission(task, len(document["pdf"]), document["filename"])
             return {"declaration": declaration(task)}
         except MoodleError as error:
             raise moodle_http_error(error) from None
@@ -351,7 +366,7 @@ def create_app(database_url: str, moodle: Moodle, *, openai_api_key: str = "", o
         if document["status"] == "submitted":
             return public_document(document)
         try:
-            status, notice = await deliver_pdf(mobile, session[1], course_id, assignment_id, document, body.statement_digest)
+            status, notice = await deliver_file(mobile, session[1], course_id, assignment_id, document, body.statement_digest)
         except MoodleError as error:
             status = "pending" if document["previous_status"] in {"pending", "sending"} else "ready"
             notice = error.message

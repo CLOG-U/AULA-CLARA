@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ec.edu.aulaclara.data.remote.AcademicPreferences
 import ec.edu.aulaclara.data.remote.ImportedMoodleCourse
 import ec.edu.aulaclara.data.remote.MoodleCatalog
 import ec.edu.aulaclara.data.remote.MoodleTask
@@ -53,6 +54,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val dueFormat = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Spanish)
+
+private enum class OutputChoice(val label: String, val value: String) {
+    REQUEST("Lo que pida en mi solicitud", "solicitado"),
+    PDF("Documento PDF", "pdf"),
+    WORD("Documento Word editable", "docx"),
+}
 
 @Composable
 internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () -> Unit, onTask: (MoodleTask) -> Unit) {
@@ -287,6 +294,13 @@ private fun formatDue(task: MoodleTask) =
 
 @Composable
 private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
+    val agenda by vm.agenda.collectAsStateWithLifecycle()
+    val owner = agenda.session?.institutionalId
+    var profile by remember(owner) { mutableStateOf(owner?.let(vm::academicProfile)) }
+    var editingProfile by rememberSaveable(owner) { mutableStateOf(false) }
+    var generateAfterProfile by rememberSaveable(owner) { mutableStateOf(false) }
+    var formatIndex by rememberSaveable(tutor.task.id) { mutableStateOf(0) }
+    val format = OutputChoice.entries[formatIndex]
     var request by rememberSaveable(tutor.task.id) { mutableStateOf("") }
     var descriptionOpen by rememberSaveable(tutor.task.id) { mutableStateOf(false) }
     val status = tutor.quota
@@ -310,12 +324,26 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
         InfoBox("El primer mensaje de una tarea usa un cupo. Puedes seguir trabajando la misma tarea con el tutor.")
         if (tutor.attachments.isNotEmpty() || tutor.moodleUrl != null) AttachmentPanel(tutor, state.busy, vm)
         ReferencePanel(tutor, state.busy || status == null, vm)
-        OutlinedTextField(request, { request = it.take(4_000) }, label = { Text("Instrucciones para generar la tarea") },
+        profile?.let { Text("Perfil académico · ${it.studies}", style = MaterialTheme.typography.bodyMedium) }
+        if (owner != null) TextButton({
+            generateAfterProfile = false
+            editingProfile = true
+        }, enabled = !state.busy) {
+            Text(if (profile == null) "Configurar perfil académico" else "Editar perfil académico")
+        }
+        OutlinedTextField(request, { request = it.take(4_000) }, label = { Text("¿Qué necesitas para esta tarea?") },
+            supportingText = { Text("Indica el trabajo, los requisitos y el formato que quieras usar.") },
             enabled = allowed, modifier = Modifier.fillMaxWidth(), maxLines = 6)
+        ChoiceField("Formato de entrega", format.label, OutputChoice.entries.map { it.label }, { formatIndex = it })
         OutlinedButton({ vm.tutorAnswer("orientar", request) }, enabled = allowed) {
             Text("Explicar la tarea")
         }
-        Button({ vm.tutorAnswer("generar", request) }, enabled = allowed, modifier = Modifier.fillMaxWidth()) {
+        Button({
+            if (owner != null && profile == null) {
+                generateAfterProfile = true
+                editingProfile = true
+            } else vm.tutorAnswer("generar", request, format.value)
+        }, enabled = allowed, modifier = Modifier.fillMaxWidth()) {
             Text("Generar entrega")
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -326,9 +354,18 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
             if (tutor.answer.isNotEmpty() && tutor.answer != tutor.document?.body) Text(tutor.answer)
         }
     }
+    if (owner != null && editingProfile) {
+        AcademicProfileDialog(profile, generateAfterProfile, onDismiss = { editingProfile = false }) { updated ->
+            vm.saveAcademicProfile(owner, updated)
+            profile = updated
+            editingProfile = false
+            if (generateAfterProfile) vm.tutorAnswer("generar", request, format.value)
+            generateAfterProfile = false
+        }
+    }
     val document = tutor.document
     val preview = tutor.pdfPreview
-    if (document != null && preview != null) {
+    if (document?.isPdf == true && preview != null) {
         TutorPdfPreview(document.fileName, preview, vm::closePdf)
     }
     tutor.deliveryReview?.let { review ->
@@ -336,7 +373,7 @@ private fun TutorScreen(tutor: TutorUi, state: MoodleUiState, vm: MoodleViewMode
             title = { Text("Confirmar entrega en Moodle") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Se enviará el PDF de ${tutor.task.title} a Moodle para calificación.")
+                    Text("Se enviará ${review.document.fileName} a Moodle para calificación.")
                     review.declaration?.let { Text(it.text) }
                 }
             },
@@ -373,22 +410,23 @@ private fun ReferencePanel(tutor: TutorUi, busy: Boolean, vm: MoodleViewModel) {
 @Composable
 private fun DocumentPanel(document: TutorDocument, busy: Boolean, vm: MoodleViewModel) {
     val context = LocalContext.current
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        if (uri != null) vm.savePdf(document, uri, context.contentResolver)
+    val contract = remember(document.mimeType) { ActivityResultContracts.CreateDocument(document.mimeType) }
+    val save = rememberLauncherForActivityResult(contract) { uri ->
+        if (uri != null) vm.saveDocument(document, uri, context.contentResolver)
     }
-    var expanded by rememberSaveable(document.id) { mutableStateOf(false) }
+    var expanded by rememberSaveable(document.id) { mutableStateOf(!document.isPdf) }
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val status = when (document.status) {
                 "submitted" -> "Entregada en Moodle"
                 "pending", "sending" -> "Envío pendiente de confirmación"
-                else -> "PDF guardado en Aula Clara"
+                else -> "Archivo guardado en Aula Clara"
             }
             Text("Entrega generada", style = MaterialTheme.typography.titleMedium)
             Text(document.fileName)
             Text(status, style = MaterialTheme.typography.bodySmall)
             if (document.notice.isNotBlank()) InfoBox(document.notice)
-            PrimaryButton("Abrir PDF", { vm.openPdf(document) }, enabled = !busy)
+            if (document.isPdf) PrimaryButton("Abrir PDF", { vm.openPdf(document) }, enabled = !busy)
             OutlinedButton({ save.launch(document.fileName) }, enabled = !busy) { Text("Guardar una copia") }
             TextButton({ expanded = !expanded }) { Text(if (expanded) "Ocultar texto" else "Leer texto de la entrega") }
             if (expanded) SelectionContainer { Text(document.body) }
