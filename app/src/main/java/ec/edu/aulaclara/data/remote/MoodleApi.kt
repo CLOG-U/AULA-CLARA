@@ -114,7 +114,7 @@ private const val quizRendering = "expanded=true&inline_blanks=true"
 internal class MoodleApi(private val baseUrl: String) {
     suspend fun start(): BrowserLogin {
         val data = request("POST", "/v2/auth/moodle/start")
-        return BrowserLogin(data.getString("url"), data.getString("passport"))
+        return BrowserLogin(data.getString("url"), data.getString("passport"), data.getString("callback_digest"))
     }
 
     suspend fun finish(passport: String, result: String): MoodleLogin {

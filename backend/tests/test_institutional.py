@@ -13,9 +13,11 @@ from aulaclara.tutor import TutorUnavailable
 
 
 def launch_login(client, char="A"):
-    passport = client.post("/v2/auth/moodle/start").json()["passport"]
+    start = client.post("/v2/auth/moodle/start").json()
+    passport = start["passport"]
     ws_token = char * 32
     digest = md5((SITE + passport).encode(), usedforsecurity=False).hexdigest()
+    assert start["callback_digest"] == digest
     return {"passport": passport, "result": b64encode(f"{digest}:::{ws_token}".encode()).decode()}
 
 

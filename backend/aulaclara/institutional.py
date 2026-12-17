@@ -58,15 +58,20 @@ class InstitutionalAccounts:
             connection.execute(insert(challenges).values(passport_hash=token_hash(passport),
                                                          expires_at=now + timedelta(minutes=15)))
         query = urlencode({"service": MOBILE_SERVICE, "passport": passport, "urlscheme": CALLBACK_SCHEME})
-        return {"passport": passport, "url": f"{self.site}/admin/tool/mobile/launch.php?{query}"}
+        return {"passport": passport, "url": f"{self.site}/admin/tool/mobile/launch.php?{query}",
+                "callback_digest": self._callback_digest(passport)}
+
+    def _callback_digest(self, passport: str) -> str:
+        # Moodle specifies this checksum for its mobile redirect. The one-use passport
+        # and Moodle's validation of the returned token are required to open a session.
+        return md5((self.site + passport).encode(), usedforsecurity=False).hexdigest()
 
     def consume_callback(self, passport: str, result: str) -> str:
         try:
             parts = base64.b64decode(result, validate=True).decode("ascii").split(":::")
         except (binascii.Error, UnicodeError):
             parts = []
-        # Moodle's mobile protocol binds the return payload to the browser request.
-        expected = md5((self.site + passport).encode(), usedforsecurity=False).hexdigest()
+        expected = self._callback_digest(passport)
         if len(parts) not in (2, 3) or not compare_digest(parts[0], expected) or not valid_moodle_token(parts[1]):
             raise MoodleError(401, "El acceso de Moodle no coincide con la solicitud iniciada.")
         with self.accounts.engine.begin() as connection:

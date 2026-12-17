@@ -4,7 +4,6 @@ import android.net.Uri
 import ec.edu.aulaclara.data.remote.AULA_CLARA_CALLBACK
 import ec.edu.aulaclara.data.remote.BrowserLogin
 import ec.edu.aulaclara.data.remote.MOODLE_CALLBACK
-import java.security.MessageDigest
 import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -18,10 +17,11 @@ import org.robolectric.annotation.Config
 class MoodleBrowserLoginTest {
     private val site = "https://moodle.example.com/campus"
     private val passport = "A".repeat(43)
+    private val digest = "abcdef0123456789".repeat(2)
     private val login = BrowserLogin(
         "$site/admin/tool/mobile/launch.php?service=moodle_mobile_app&passport=$passport" +
             "&urlscheme=$AULA_CLARA_CALLBACK&oauthsso=1",
-        passport,
+        passport, digest,
     )
 
     @Test fun openingMoodleRequestsTheOfficialCallbackAndPreservesTheLoginChallenge() {
@@ -32,17 +32,14 @@ class MoodleBrowserLoginTest {
     }
 
     @Test fun onlyCallbacksForThePendingLoginAreAccepted() {
-        val result = response(passport)
+        val result = response(digest)
         assertEquals(result, login.challenge.resultFor("$MOODLE_CALLBACK://token=${Uri.encode(result)}"))
         assertEquals(result, login.challenge.resultFor("$AULA_CLARA_CALLBACK://token=$result"))
-        assertNull(login.challenge.resultFor("$MOODLE_CALLBACK://token=${response("B".repeat(43))}"))
+        assertNull(login.challenge.resultFor("$MOODLE_CALLBACK://token=${response("0".repeat(32))}"))
         assertNull(login.challenge.resultFor("$MOODLE_CALLBACK://token=%%%"))
         assertNull(login.challenge.resultFor("https://moodle.example.com/?token=$result"))
     }
 
-    private fun response(sentPassport: String): String {
-        val digest = MessageDigest.getInstance("MD5").digest((site + sentPassport).toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        return Base64.getEncoder().encodeToString(("$digest:::" + "C".repeat(32)).toByteArray())
-    }
+    private fun response(digest: String): String =
+        Base64.getEncoder().encodeToString(("$digest:::" + "C".repeat(32)).toByteArray())
 }

@@ -21,7 +21,6 @@ import ec.edu.aulaclara.di.AulaClaraApplication
 import ec.edu.aulaclara.ui.MoodleViewModel
 import java.net.HttpURLConnection
 import java.net.URI
-import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -73,9 +72,7 @@ class MvpJourneyTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val auth = runBlocking { MoodleApi(BuildConfig.AULA_CLARA_API_URL).start() }
         MoodleSessionStore(context).pendingLogin = auth.challenge
-        val site = "https://moodle.example.com"
-        val challenge = MessageDigest.getInstance("MD5")
-            .digest((site + auth.challenge.passport).toByteArray()).joinToString("") { "%02x".format(it) }
+        val challenge = auth.challenge.digest
         val callback = Base64.encodeToString(("$challenge:::" + "A".repeat(32)).toByteArray(), Base64.NO_WRAP)
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$MOODLE_CALLBACK://token=$callback"))
             .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(context.packageName)
