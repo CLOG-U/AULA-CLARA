@@ -93,7 +93,31 @@ internal data class QuizAttempt(val id: Long, val page: QuizPage, val endTime: L
     }
 }
 internal data class QuizEditResult(val page: QuizPage?, val overview: QuizOverview?)
-internal data class QuizSuggestion(val slot: Int, val values: List<String>, val reason: String)
+internal data class QuizSuggestion(val slot: Int, val values: List<String>, val reason: String) {
+    companion object {
+        fun from(data: JSONObject) = QuizSuggestion(data.getInt("slot"), data.getJSONArray("values").quizStrings(), data.getString("reason"))
+    }
+}
+
+internal data class QuizIndexEntry(val slot: Int, val page: Int, val number: String, val available: Boolean, val answered: Boolean) {
+    companion object {
+        fun from(data: JSONObject) = QuizIndexEntry(data.getInt("slot"), data.getInt("page"), data.getString("number"),
+            data.getBoolean("available"), data.getBoolean("answered"))
+    }
+}
+
+internal data class QuizDraftSnapshot(
+    val revision: String,
+    val pages: List<QuizPage>,
+    val suggestions: List<QuizSuggestion>,
+    val interrupted: Boolean,
+) {
+    companion object {
+        fun from(data: JSONObject) = QuizDraftSnapshot(data.getString("revision"),
+            data.getJSONArray("pages").quizObjects().map(QuizPage::from),
+            data.optJSONArray("suggestions")?.quizObjects().orEmpty().map(QuizSuggestion::from), data.optBoolean("interrupted"))
+    }
+}
 
 internal fun JSONArray.quizObjects() = List(length()) { getJSONObject(it) }
 internal fun JSONArray.quizStrings() = List(length()) { getString(it) }

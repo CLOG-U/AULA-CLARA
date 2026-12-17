@@ -128,8 +128,21 @@ class FixtureMoodleMobile(MoodleMobile):
             visible = self.quiz_grade_visible and attempt and attempt["state"] == "finished"
             return {"hasgrade": bool(visible), **({"grade": 10} if visible else {})}
         assert attempt and fields["attemptid"] == attempt["id"]
+        if function == "mod_quiz_get_attempt_summary":
+            rows, page = [], 0
+            while page >= 0:
+                data = self.quiz_request(token, "mod_quiz_get_attempt_data", {**fields, "page": page})
+                for question in data["questions"]:
+                    row = {**question, "page": page}
+                    if quiz["navmethod"] == "sequential" and page > attempt["currentpage"]:
+                        row.update(html="", type="")
+                    rows.append(row)
+                page = data["nextpage"]
+            return {"warnings": [], "questions": rows}
         if function == "mod_quiz_get_attempt_data":
             page = fields["page"]
+            if page not in range(3 if self.quiz_matching_page else 2):
+                raise MoodleError(409, "Moodle no muestra esa página.")
             slot = page + 1
             prefix = f"q20:{slot}_"
             sequence = f'<input type="hidden" name="{prefix}:sequencecheck" value="{attempt["sequence"]}">'
@@ -210,8 +223,15 @@ class FixtureTutor(Tutor):
 
     async def complete_structured(self, instructions, input_data, name, schema, mode, read):
         assert mode == "cuestionario" and name == "respuestas_cuestionario"
-        proposals = [{"slot": q["slot"], "values": ["1" if q["opciones"] else "Condensación"],
-                      "reason": "Propuesta basada en la pregunta visible."} for q in input_data["preguntas"]]
+        proposals = []
+        for question in input_data["preguntas"]:
+            if question["selectores"]:
+                values = [field["options"][0]["id"] if field["options"] else "Condensación" for field in question["selectores"]]
+                if question["tipo"] == "numeric_unit":
+                    values.insert(0, "1")
+            else:
+                values = ["1" if question["opciones"] else "Condensación"]
+            proposals.append({"slot": question["slot"], "values": values, "reason": "Propuesta basada en la pregunta visible."})
         return read({"status": "completed", "output": [{"type": "message", "content": [
             {"type": "output_text", "text": json.dumps({"answers": proposals})}
         ]}]})

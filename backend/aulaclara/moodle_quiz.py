@@ -18,6 +18,7 @@ from .quiz_media import QuizImage, question_image
 
 MEDIA = ".//img | .//audio | .//video | .//iframe | .//svg | .//canvas | .//object | .//embed"
 MAX_PAGE_IMAGES = 12
+MAX_DRAFT_QUESTIONS = 500
 MATCH_TYPES = {"match", "randomsamatch"}
 BLANK_MARKER = "\ue000"
 
@@ -94,6 +95,10 @@ class Question:
     @property
     def can_suggest(self) -> bool:
         return self.answerable and not self.media
+
+    @property
+    def unanswered(self) -> bool:
+        return not any(value.strip() for value in self.current)
 
     def public(self) -> dict:
         data = {"slot": self.slot, "number": self.number, "text": self.text, "kind": self.kind,
@@ -403,16 +408,6 @@ class QuizPage:
                 "editable": self.editable, "revision": self.revision, "attempt_url": self.attempt_url, "sequential": self.sequential,
                 "questions": [q.public() for q in self.questions]}
 
-    def fields(self, answers: dict[int, list[str]]) -> dict[str, str]:
-        questions = {q.slot: q for q in self.questions if q.answerable}
-        if not answers.keys() <= questions.keys():
-            raise MoodleError(422, "Moodle no permite guardar una de las respuestas de esta página.")
-        fields = {"slots": ",".join(map(str, answers))}
-        for slot, values in answers.items():
-            fields.update(questions[slot].response(values))
-        return {f"data[{index}][{part}]": field for index, (name, value) in enumerate(fields.items())
-                for part, field in (("name", name), ("value", value))}
-
     def saved(self, answers: dict[int, list[str]]) -> bool:
         questions = {q.slot: q for q in self.questions if q.answerable}
         if not answers.keys() <= questions.keys():
@@ -431,6 +426,33 @@ class QuizPage:
             elif set(desired) != set(question.current):
                 return False
         return True
+
+
+def answer_fields(questions: tuple[Question, ...], answers: dict[int, list[str]]) -> dict[str, str]:
+    by_slot = {question.slot: question for question in questions if question.answerable}
+    if not answers.keys() <= by_slot.keys():
+        raise MoodleError(422, "Moodle no permite guardar una de las respuestas seleccionadas.")
+    fields = {"slots": ",".join(map(str, answers))}
+    for slot, values in answers.items():
+        fields.update(by_slot[slot].response(values))
+    return {f"data[{index}][{part}]": field for index, (name, value) in enumerate(fields.items())
+            for part, field in (("name", name), ("value", value))}
+
+
+@dataclass(frozen=True)
+class QuizDraft:
+    pages: tuple[QuizPage, ...]
+
+    @property
+    def revision(self) -> str:
+        return sha256("".join(page.revision for page in self.pages).encode()).hexdigest()
+
+    @property
+    def questions(self) -> tuple[Question, ...]:
+        return tuple(question for page in self.pages for question in page.questions)
+
+    def public(self) -> dict:
+        return {"pages": [page.public() for page in self.pages], "revision": self.revision}
 
 
 class MoodleQuizzes:
@@ -515,21 +537,53 @@ class MoodleQuizzes:
         if raw.get("messages") or raw.get("warnings") or raw.get("attempt", {}).get("state") != "inprogress":
             raise MoodleError(409, "Moodle no confirmó que el intento siga abierto. Actualiza el cuestionario.")
         next_page = raw.get("nextpage", -1)
+        return self.render_page(quiz, attempt, number, next_page if next_page >= 0 else None, raw.get("questions", []),
+                                expanded=expanded, inline_blanks=inline_blanks)
+
+    def render_page(self, quiz: dict, attempt: dict, number: int, next_page: int | None, raw_questions: list[dict], *,
+                    expanded: bool, inline_blanks: bool) -> QuizPage:
         params = {"attempt": attempt["id"], "page": number}
         if quiz.get("coursemodule"):
             params["cmid"] = quiz["coursemodule"]
         attempt_url = f"{self.mobile.url}/mod/quiz/attempt.php?{urlencode(params)}"
         questions = []
         images_left = MAX_PAGE_IMAGES
-        for raw_question in raw.get("questions", []):
+        for raw_question in raw_questions:
             question = read_question(raw_question, self.mobile.url, expanded, inline_blanks=inline_blanks)
             if len(question.media) > images_left:
                 question = read_question(raw_question)
             questions.append(question)
             images_left -= len(question.media)
         sequential = quiz.get("navmethod") == "sequential"
-        return QuizPage(number, next_page if next_page >= 0 else None, number - 1 if number and not sequential else None,
+        return QuizPage(number, next_page, number - 1 if number and not sequential else None,
                         tuple(questions), attempt_url, sequential)
+
+    async def summary(self, token: str, attempt: dict) -> list[dict]:
+        result = await self.mobile.request(token, "mod_quiz_get_attempt_summary", attemptid=attempt["id"])
+        rows = result.get("questions")
+        if result.get("warnings") or not isinstance(rows, list) or not rows or any(
+            not isinstance(row, dict) or type(row.get("slot")) is not int or type(row.get("page")) is not int
+            or row["page"] < 0 for row in rows
+        ):
+            raise MoodleError(502, "Moodle no entregó el índice del intento.")
+        return rows
+
+    async def draft(self, token: str, quiz: dict, attempt: dict) -> QuizDraft:
+        if quiz.get("navmethod") != "free":
+            raise MoodleError(409, "El borrador completo requiere que Moodle permita la navegación libre.")
+        rows = await self.summary(token, attempt)
+        if len(rows) > MAX_DRAFT_QUESTIONS:
+            raise MoodleError(422, "Este cuestionario es demasiado extenso para un solo borrador. Puedes trabajarlo por páginas.")
+        if any(not row.get("html") or not row.get("type") for row in rows) or len({row["slot"] for row in rows}) != len(rows):
+            raise MoodleError(409, "Moodle todavía restringe el acceso a parte de este cuestionario.")
+        by_page: dict[int, list[dict]] = {}
+        for row in rows:
+            by_page.setdefault(row["page"], []).append(row)
+        numbers = sorted(by_page)
+        if numbers != list(range(len(numbers))):
+            raise MoodleError(502, "Moodle entregó un listado incompleto de páginas.")
+        return QuizDraft(tuple(self.render_page(quiz, attempt, number, number + 1 if number < numbers[-1] else None,
+                                                by_page[number], expanded=True, inline_blanks=True) for number in numbers))
 
     async def resume(self, token: str, quiz: dict, attempt: dict, *, expanded: bool = False,
                      inline_blanks: bool = False) -> tuple[int, QuizPage, int | None]:

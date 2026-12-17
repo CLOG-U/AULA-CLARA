@@ -23,7 +23,9 @@ import ec.edu.aulaclara.data.remote.MoodleSessionStore
 import ec.edu.aulaclara.data.remote.MoodleTask
 import ec.edu.aulaclara.data.remote.QuizAttempt
 import ec.edu.aulaclara.data.remote.QuizImage
+import ec.edu.aulaclara.data.remote.QuizIndexEntry
 import ec.edu.aulaclara.data.remote.QuizOverview
+import ec.edu.aulaclara.data.remote.QuizPage
 import ec.edu.aulaclara.data.remote.TutorDocument
 import ec.edu.aulaclara.data.remote.TutorHistory
 import ec.edu.aulaclara.data.remote.TutorStatus
@@ -46,15 +48,22 @@ internal data class QuizUi(
     val attempt: QuizAttempt? = null,
     val answers: Map<Int, List<String>> = emptyMap(),
     val explanations: Map<Int, String> = emptyMap(),
+    val review: QuizReview? = null,
+    val index: List<QuizIndexEntry>? = null,
 ) {
     val changedAnswers = attempt?.page?.questions.orEmpty().mapNotNull { question ->
         answers[question.slot]?.takeIf { question.answerable && it != question.values }?.let { question.slot to it }
     }.toMap()
     val changed = changedAnswers.isNotEmpty()
+    val hasUnsaved = changed || review?.answers?.isNotEmpty() == true
 
     fun withAttempt(value: QuizAttempt) = copy(attempt = value,
         answers = value.page.questions.filter { it.answerable }
-            .associate { it.slot to it.values }, explanations = emptyMap())
+            .associate { it.slot to it.values }, explanations = emptyMap(), review = null, index = null)
+
+    fun withReview(value: QuizReview, page: QuizPage) = copy(attempt = attempt?.copy(page = page),
+        answers = page.questions.filter { it.answerable }.associate { it.slot to value.values(it) },
+        explanations = value.reasons, review = value, index = null)
 }
 
 private val pdfId = Regex("[0-9a-f]{32}")
@@ -229,9 +238,19 @@ internal class MoodleViewModel(
         perform { login ->
             val overview = api.quizOverview(login, current.quiz)
             val refreshed = QuizUi(current.quiz, overview)
-            val latest = if (overview.canResume && overview.attemptId == attempt.id) {
-                refreshed.withAttempt(api.resumeQuiz(login, current.quiz, attempt.id))
-            } else refreshed
+            val review = current.review
+            val latest = when {
+                !overview.canResume || overview.attemptId != attempt.id -> refreshed
+                review == null -> refreshed.withAttempt(api.resumeQuiz(login, current.quiz, attempt.id))
+                else -> {
+                    val draft = review.refreshed(api.quizDraft(login, current.quiz, attempt.id, generate = false))
+                    val page = draft.snapshot.pages.firstOrNull { it.index == attempt.page.index } ?: draft.snapshot.pages.first()
+                    if (viewingQuiz(login, current.quiz) && draft.answers.size < review.answers.size) {
+                        mutableState.update { it.copy(notice = "Se actualizaron las respuestas que cambiaron en Moodle. Revisa el borrador antes de enviar.") }
+                    }
+                    current.copy(overview = overview).withReview(draft, page)
+                }
+            }
             updateQuiz(login, current.quiz) { latest }
         }
     }
@@ -251,8 +270,49 @@ internal class MoodleViewModel(
     fun setQuizAnswer(slot: Int, values: List<String>) {
         if (state.value.busy) return
         mutableState.update { state -> state.copy(quiz = state.quiz?.let {
-            it.copy(answers = it.answers + (slot to values), explanations = it.explanations - slot)
+            it.copy(answers = it.answers + (slot to values), explanations = it.explanations - slot,
+                review = it.review?.edit(slot, values))
         }) }
+    }
+
+    fun loadQuizIndex() {
+        val current = state.value.quiz ?: return
+        val attempt = current.attempt ?: return
+        if (current.review != null) return
+        perform { login ->
+            val index = api.quizIndex(login, current.quiz, attempt.id)
+            updateQuiz(login, current.quiz) { it.copy(index = index) }
+        }
+    }
+
+    fun prepareQuizDraft() {
+        val current = state.value.quiz ?: return
+        val attempt = current.attempt ?: return
+        if (current.review != null) return
+        perform { login ->
+            val snapshot = api.quizDraft(login, current.quiz, attempt.id, generate = true)
+            val currentQuestions = attempt.page.questions.associateBy { it.slot }
+            val edits = snapshot.pages.flatMap { it.questions }.filter { currentQuestions[it.slot] == it }
+                .mapNotNull { question -> current.changedAnswers[question.slot]?.let { question.slot to it } }.toMap()
+            val proposals = snapshot.suggestions.filter { it.slot !in edits }
+            val review = QuizReview(snapshot, attempt.page, proposals.associate { it.slot to it.values } + edits,
+                proposals.associate { it.slot to it.reason })
+            updateQuiz(login, current.quiz) { it.withReview(review, snapshot.pages.first()) }
+            if (viewingQuiz(login, current.quiz) && snapshot.interrupted) {
+                mutableState.update { it.copy(notice = "La IA avanzó en parte del cuestionario. Puedes completar los espacios pendientes.") }
+            }
+        }
+    }
+
+    fun discardQuizDraft() {
+        if (state.value.busy) return
+        mutableState.update { state ->
+            val quiz = state.quiz ?: return@update state
+            val review = quiz.review ?: return@update state
+            val attempt = quiz.attempt ?: return@update state
+            state.copy(quiz = quiz.withAttempt(attempt.copy(page = review.origin)))
+        }
+        refreshQuizAttempt()
     }
 
     fun suggestQuizAnswers() {
@@ -271,11 +331,31 @@ internal class MoodleViewModel(
         }
     }
 
-    fun saveQuiz(action: String, onSaved: () -> Unit = {}) {
+    fun saveQuiz(action: String, onSaved: () -> Unit = {}, targetPage: Int? = null) {
+        if (state.value.busy) return
         val current = state.value.quiz ?: return
         val attempt = current.attempt ?: return
+        val review = current.review
+        if (review != null) {
+            if (action == "finish") {
+                perform { login ->
+                    val overview = api.submitQuizDraft(login, current.quiz, attempt.id, review.snapshot.revision, review.answers)
+                    updateQuiz(login, current.quiz) { QuizUi(current.quiz, overview) }
+                }
+            } else {
+                val destination = when (action) {
+                    "next" -> attempt.page.next
+                    "previous" -> attempt.page.previous
+                    else -> targetPage
+                }
+                val page = review.snapshot.pages.firstOrNull { it.index == destination } ?: return
+                mutableState.update { it.copy(quiz = current.withReview(review, page), error = null, notice = null) }
+                onSaved()
+            }
+            return
+        }
         perform { login ->
-            val result = api.editQuiz(login, current.quiz, attempt, action, current.changedAnswers)
+            val result = api.editQuiz(login, current.quiz, attempt, action, current.changedAnswers, targetPage)
             updateQuiz(login, current.quiz) { quiz ->
                 result.overview?.let { QuizUi(current.quiz, it) } ?: quiz.withAttempt(attempt.copy(page = checkNotNull(result.page)))
             }

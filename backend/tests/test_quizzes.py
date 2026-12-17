@@ -307,3 +307,58 @@ def test_cloze_answers_stay_in_the_same_attempt_when_moving_between_pages(tmp_pa
         assert finished["state"] == "finished"
         attempt_data = mobile.quiz_attempts[headers["X-Moodle-Token"]]
         assert attempt_data["answers"] == {"q20:3_sub2_answer": "líquido", "q20:3_sub1_answer": "agua"}
+
+
+def test_whole_quiz_draft_requires_confirmation_and_preserves_existing_answers(tmp_path):
+    mobile = FixtureMoodleMobile(SITE)
+    mobile.quiz_matching_page = mobile.quiz_cloze_page = True
+    rendering = "?expanded=true&inline_blanks=true"
+    with TestClient(fixture_app(f"sqlite:///{tmp_path / 'accounts.db'}", mobile=mobile)) as client:
+        _, headers = finish_login(client, launch_login(client))
+        start = client.post(QUIZ + "/start" + rendering, headers=headers).json()
+        route = f"{QUIZ}/attempts/{start['attempt_id']}"
+        saved = client.post(route + "/responses" + rendering, headers=headers,
+                            json=page_body(start["page"], action="save", answers={"1": ["0"]})).json()["page"]
+        index = client.get(route + "/index", headers=headers).json()["questions"]
+        assert [(q["slot"], q["page"]) for q in index] == [(1, 0), (2, 1), (4, 1), (3, 2)]
+        assert all(q["available"] for q in index)
+        jump = client.post(route + "/responses" + rendering, headers=headers,
+                           json=page_body(saved, action="jump", target_page=2))
+        assert jump.json()["page"]["page"] == 2
+        attempt = mobile.quiz_attempts[headers["X-Moodle-Token"]]
+        prepared = client.post(route + "/draft", headers=headers)
+        assert prepared.status_code == 200, prepared.text
+        draft = prepared.json()
+        assert [page["page"] for page in draft["pages"]] == [0, 1, 2]
+        assert [item["slot"] for item in draft["suggestions"]] == [2, 3]
+        assert attempt["state"] == "inprogress" and attempt["answers"] == {"q20:1_answer": "0"}
+        assert client.get("/v2/tutor/1", headers=headers).json()["remaining"] == 2
+
+        _, other = finish_login(client, launch_login(client, "B"))
+        assert client.post(route + "/draft", headers=other).status_code == 404
+        revision = draft["revision"]
+        assert client.post(route + "/submit-draft", headers=headers,
+                           json={"revision": revision, "answers": {"4": ["0"]}}).status_code == 422
+        assert client.post(route + "/submit-draft", headers=headers,
+                           json={"revision": "0" * 64, "answers": {"3": ["líquido", "agua"]}}).status_code == 409
+        assert attempt["state"] == "inprogress"
+        answers = {"2": ["0"] * 6, "3": ["líquido", "agua"]}
+        result = client.post(route + "/submit-draft", headers=headers, json={"revision": revision, "answers": answers})
+        assert result.status_code == 200, result.text
+        assert result.json()["overview"]["state"] == "finished"
+        assert attempt["answers"]["q20:1_answer"] == "0"
+        assert attempt["answers"]["q20:2_sub0"] == "1"
+        assert attempt["answers"]["q20:3_sub2_answer"] == "líquido"
+
+
+def test_sequential_quiz_index_exposes_number_but_rejects_jump_and_full_draft(tmp_path):
+    mobile = FixtureMoodleMobile(SITE)
+    with TestClient(fixture_app(f"sqlite:///{tmp_path / 'accounts.db'}", mobile=mobile)) as client:
+        _, headers = finish_login(client, launch_login(client))
+        start = client.post(QUIZ + "/start", headers=headers).json()
+        route = f"{QUIZ}/attempts/{start['attempt_id']}"
+        assert [item["available"] for item in client.get(route + "/index", headers=headers).json()["questions"]] == [True, False]
+        assert client.post(route + "/draft", headers=headers).status_code == 409
+        assert client.post(route + "/responses", headers=headers,
+                           json=page_body(start["page"], action="jump", target_page=1)).status_code == 422
+        assert client.get("/v2/tutor/1", headers=headers).json()["remaining"] == 3

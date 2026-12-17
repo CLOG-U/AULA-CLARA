@@ -149,18 +149,33 @@ internal class MoodleApi(private val baseUrl: String) {
     }
 
     suspend fun editQuiz(login: MoodleLogin, quiz: MoodleQuiz, attempt: QuizAttempt, action: String,
-                         answers: Map<Int, List<String>>): QuizEditResult {
-        val values = JSONObject().apply { answers.forEach { (slot, value) -> put(slot.toString(), JSONArray(value)) } }
-        val body = attempt.page.toRequest().put("action", action).put("answers", values)
+                         answers: Map<Int, List<String>>, targetPage: Int? = null): QuizEditResult {
+        val body = attempt.page.toRequest().put("action", action).put("answers", quizAnswers(answers))
+        if (targetPage != null) body.put("target_page", targetPage)
         val data = request("POST", quizPath(quiz) + "/attempts/${attempt.id}/responses?$quizRendering", body, login)
         return QuizEditResult(data.optJSONObject("page")?.let(QuizPage::from), data.optJSONObject("overview")?.let(QuizOverview::from))
     }
 
     suspend fun quizSuggestions(login: MoodleLogin, quiz: MoodleQuiz, attempt: QuizAttempt): List<QuizSuggestion> {
         val data = request("POST", quizPath(quiz) + "/attempts/${attempt.id}/suggestions?$quizRendering", attempt.page.toRequest(), login)
-        return data.getJSONArray("suggestions").quizObjects().map {
-            QuizSuggestion(it.getInt("slot"), it.getJSONArray("values").quizStrings(), it.getString("reason"))
-        }
+        return data.getJSONArray("suggestions").quizObjects().map(QuizSuggestion::from)
+    }
+
+    suspend fun quizIndex(login: MoodleLogin, quiz: MoodleQuiz, attemptId: Long): List<QuizIndexEntry> =
+        request("GET", quizPath(quiz) + "/attempts/$attemptId/index", login = login)
+            .getJSONArray("questions").quizObjects().map(QuizIndexEntry::from)
+
+    suspend fun quizDraft(login: MoodleLogin, quiz: MoodleQuiz, attemptId: Long, generate: Boolean): QuizDraftSnapshot =
+        QuizDraftSnapshot.from(request(if (generate) "POST" else "GET", quizPath(quiz) + "/attempts/$attemptId/draft", login = login))
+
+    suspend fun submitQuizDraft(login: MoodleLogin, quiz: MoodleQuiz, attemptId: Long, revision: String,
+                                answers: Map<Int, List<String>>): QuizOverview {
+        val body = JSONObject().put("revision", revision).put("answers", quizAnswers(answers))
+        return QuizOverview.from(request("POST", quizPath(quiz) + "/attempts/$attemptId/submit-draft", body, login).getJSONObject("overview"))
+    }
+
+    private fun quizAnswers(answers: Map<Int, List<String>>) = JSONObject().apply {
+        answers.forEach { (slot, value) -> put(slot.toString(), JSONArray(value)) }
     }
 
     suspend fun tutorDetails(login: MoodleLogin, task: MoodleTask): TutorDetails {
@@ -284,7 +299,9 @@ internal class MoodleApi(private val baseUrl: String) {
                 connection.requestMethod = method
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 20_000
-                val usesAi = method == "POST" && (path.startsWith("/v2/tutor/") || path.endsWith("/suggestions"))
+                val usesAi = method == "POST" && (path.startsWith("/v2/tutor/") || path.substringBefore('?').let {
+                    it.endsWith("/suggestions") || it.endsWith("/draft")
+                })
                 connection.readTimeout = if (usesAi) 185_000 else 100_000
                 connection.setRequestProperty("Accept", accept)
                 login?.let {
