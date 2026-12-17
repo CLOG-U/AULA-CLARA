@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import ec.edu.aulaclara.data.remote.MoodleQuiz
 import ec.edu.aulaclara.data.remote.MoodleTask
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
@@ -18,7 +19,8 @@ import java.time.DayOfWeek
 
 @Composable
 internal fun HomeScreen(state: HomeUiState, onNew: () -> Unit, onAll: () -> Unit, onDetail: (Long) -> Unit,
-                        onMoodle: () -> Unit, onCourse: (Long) -> Unit, onMoodleTask: (MoodleTask) -> Unit) {
+                        onMoodle: () -> Unit, onCourse: (Long) -> Unit, onMoodleTask: (MoodleTask) -> Unit,
+                        onMoodleQuiz: (MoodleQuiz) -> Unit) {
     val today = state.today
     PageColumn {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -53,27 +55,28 @@ internal fun HomeScreen(state: HomeUiState, onNew: () -> Unit, onAll: () -> Unit
                 Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("ESTA SEMANA", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     val count = state.weeklyPending
-                    Text("$count ${if (count == 1) "entrega pendiente" else "entregas pendientes"}", style = MaterialTheme.typography.titleLarge)
+                    Text("$count ${if (count == 1) "actividad pendiente" else "actividades pendientes"}", style = MaterialTheme.typography.titleLarge)
                     Text("Un paso a la vez. Tú puedes.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             val overdue = state.overdue
-            if (overdue > 0) InfoBox("Tienes $overdue ${if (overdue == 1) "entrega vencida" else "entregas vencidas"}.", AulaIcons.Schedule, error = true)
+            if (overdue > 0) InfoBox("Tienes $overdue ${if (overdue == 1) "actividad vencida" else "actividades vencidas"}.", AulaIcons.Schedule, error = true)
             PrimaryButton("Nueva entrega", onNew, Modifier.testTag("new_delivery"), AulaIcons.Add)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Próximas entregas", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text("Próximas actividades", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onAll) { Text("Ver todas") }
             }
-            if (state.upcoming.isEmpty()) InfoBox("No hay próximas entregas.", AulaIcons.TaskAlt)
-            state.upcoming.forEach { entry -> AgendaEntryCard(entry, onDetail, onMoodleTask) }
+            if (state.upcoming.isEmpty()) InfoBox("No hay próximas actividades.", AulaIcons.TaskAlt)
+            state.upcoming.forEach { entry -> AgendaEntryCard(entry, onDetail, onMoodleTask, onMoodleQuiz) }
         }
     }
 }
 
 @Composable
-internal fun AgendaEntryCard(entry: AgendaEntry, onDetail: (Long) -> Unit, onMoodleTask: (MoodleTask) -> Unit) {
+internal fun AgendaEntryCard(entry: AgendaEntry, onDetail: (Long) -> Unit, onMoodleTask: (MoodleTask) -> Unit,
+                            onMoodleQuiz: (MoodleQuiz) -> Unit) {
     when (entry) {
         is AgendaEntry.Manual -> with(entry.item) { DeliveryCard(delivery, subject, type) { onDetail(delivery.id) } }
-        is AgendaEntry.Imported -> MoodleTaskCard(entry.task, entry.course.name, onMoodleTask)
+        is AgendaEntry.Imported -> MoodleActivityCard(entry.activity, entry.course.name, onMoodleTask, onMoodleQuiz)
     }
 }

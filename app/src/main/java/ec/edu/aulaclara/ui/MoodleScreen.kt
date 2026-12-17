@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ec.edu.aulaclara.data.remote.AcademicPreferences
 import ec.edu.aulaclara.data.remote.ImportedMoodleCourse
+import ec.edu.aulaclara.data.remote.MoodleActivity
 import ec.edu.aulaclara.data.remote.MoodleCatalog
 import ec.edu.aulaclara.data.remote.MoodleQuiz
 import ec.edu.aulaclara.data.remote.MoodleTask
@@ -102,10 +103,9 @@ internal fun MoodleRoute(vm: MoodleViewModel, onLogin: () -> Unit, onBack: () ->
             } else {
                 Text("Materias importadas", style = MaterialTheme.typography.titleMedium)
                 courses.forEach { Text(it.course.name) }
-                val tasks = courses.flatMap { it.tasks }
-                if (tasks.isEmpty()) InfoBox("Moodle todavía no muestra tareas en estas materias.")
-                PendingTasks(tasks, courses.associate { it.course.id to it.course.name }, onTask)
-                QuizCards(courses.flatMap { it.quizzes }, onQuiz)
+                val activities = courses.flatMap { it.activities }
+                if (activities.isEmpty()) InfoBox("Moodle todavía no muestra actividades en estas materias.")
+                PendingActivities(activities, courses.associate { it.course.id to it.course.name }, onTask, onQuiz)
             }
         }
     }
@@ -123,9 +123,8 @@ internal fun MoodleCourseScreen(selection: ImportedMoodleCourse?, state: MoodleU
             if (selection == null) {
                 InfoBox("Esta materia ya no está en tu agenda.")
             } else {
-                if (selection.tasks.isEmpty()) InfoBox("Moodle todavía no muestra tareas en esta materia.")
-                QuizCards(selection.quizzes, onQuiz)
-                PendingTasks(selection.tasks, emptyMap(), onTask)
+                if (selection.activities.isEmpty()) InfoBox("Moodle todavía no muestra actividades en esta materia.")
+                PendingActivities(selection.activities, emptyMap(), onTask, onQuiz)
             }
         }
     }
@@ -191,44 +190,75 @@ private fun CourseDisclosure(title: String, summary: String, expanded: Boolean, 
 }
 
 @Composable
-private fun PendingTasks(tasks: List<MoodleTask>, courses: Map<Long, String>, open: (MoodleTask) -> Unit) {
+private fun PendingActivities(activities: List<MoodleActivity>, courses: Map<Long, String>,
+                              onTask: (MoodleTask) -> Unit, onQuiz: (MoodleQuiz) -> Unit) {
+    val card: @Composable (MoodleActivity, String?) -> Unit = { activity, name -> MoodleActivityCard(activity, name, onTask, onQuiz) }
     val now = OffsetDateTime.now()
-    val pending = tasks.filter { it.pending }.sortedWith(compareBy(nullsLast(), MoodleTask::due))
+    val pending = activities.filter { it.pending }.sortedWith(compareBy(nullsLast(), MoodleActivity::due))
     val upcoming = pending.filter { it.due?.let { due -> !due.isBefore(now) && due.isBefore(now.plusDays(7)) } == true }
     val overdue = pending.filter { it.due?.isBefore(now) == true }
-    TaskSection("Próximas a vencer", upcoming, courses, open)
-    if (courses.isEmpty()) TaskSection("Vencidas", overdue, courses, open) else OverdueCourses(overdue, courses, open)
-    TaskSection("Otras pendientes", pending - upcoming.toSet() - overdue.toSet(), courses, open)
-    TaskSection("Estado por confirmar", tasks.filter { it.status == "unknown" }, courses, open)
-    TaskSection("Entregadas", tasks.filter { it.status == "submitted" }, courses, open)
+    ActivitySection("Próximas a vencer", upcoming, courses, card)
+    if (courses.isEmpty()) ActivitySection("Vencidas", overdue, courses, card) else OverdueCourses(overdue, courses, card)
+    ActivitySection("Otras pendientes", pending - upcoming.toSet() - overdue.toSet(), courses, card)
+    ActivitySection("Estado por confirmar", activities.filter { it.status == "unknown" }, courses, card)
+    ActivitySection("Entregadas", activities.filter { it.status == "submitted" }, courses, card)
 }
 
 @Composable
-private fun TaskSection(title: String, tasks: List<MoodleTask>, courses: Map<Long, String>,
-                        open: (MoodleTask) -> Unit) {
-    if (tasks.isEmpty()) return
+private fun ActivitySection(title: String, activities: List<MoodleActivity>, courses: Map<Long, String>,
+                            card: @Composable (MoodleActivity, String?) -> Unit) {
+    if (activities.isEmpty()) return
     Text(title, style = MaterialTheme.typography.titleMedium)
-    tasks.forEach { task -> MoodleTaskCard(task, courses[task.courseId], open) }
+    activities.forEach { activity -> card(activity, courses[activity.courseId]) }
 }
 
 @Composable
-private fun OverdueCourses(tasks: List<MoodleTask>, courses: Map<Long, String>, open: (MoodleTask) -> Unit) {
-    if (tasks.isEmpty()) return
+private fun OverdueCourses(activities: List<MoodleActivity>, courses: Map<Long, String>,
+                           card: @Composable (MoodleActivity, String?) -> Unit) {
+    if (activities.isEmpty()) return
     var expandedCourse by rememberSaveable { mutableStateOf<Long?>(null) }
     Text("Vencidas", style = MaterialTheme.typography.titleMedium)
-    tasks.groupBy { it.courseId }.forEach { (courseId, courseTasks) ->
+    activities.groupBy { it.courseId }.forEach { (courseId, overdue) ->
         val expanded = expandedCourse == courseId
         OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val summary = if (courseTasks.size == 1) "1 tarea vencida" else "${courseTasks.size} tareas vencidas"
+                val summary = if (overdue.size == 1) "1 actividad vencida" else "${overdue.size} actividades vencidas"
                 CourseDisclosure(courses[courseId] ?: "Materia de Moodle", summary, expanded,
                     Modifier.fillMaxWidth().testTag("moodle_overdue_$courseId")) {
                     expandedCourse = if (expanded) null else courseId
                 }
                 if (expanded) Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    courseTasks.forEach { MoodleTaskCard(it, null, open) }
+                    overdue.forEach { card(it, null) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun MoodleActivityCard(activity: MoodleActivity, courseName: String?, onTask: (MoodleTask) -> Unit,
+                                onQuiz: (MoodleQuiz) -> Unit) {
+    when (activity) {
+        is MoodleTask -> MoodleTaskCard(activity, courseName, onTask)
+        is MoodleQuiz -> MoodleQuizCard(activity, courseName, onQuiz)
+    }
+}
+
+@Composable
+private fun MoodleQuizCard(quiz: MoodleQuiz, courseName: String?, open: (MoodleQuiz) -> Unit) {
+    OutlinedCard({ open(quiz) }, Modifier.fillMaxWidth().testTag("moodle_quiz_${quiz.id}")) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(quiz.title, style = MaterialTheme.typography.titleMedium)
+            Text(listOfNotNull(courseName, "Cuestionario de Moodle").joinToString(" · "))
+            val deadline = quiz.due?.atZoneSameInstant(ZoneId.systemDefault())?.format(dueFormat)
+            Text(if (deadline == null) "Sin fecha de cierre" else "Cierre $deadline")
+            val status = when (quiz.status) {
+                "submitted" -> "Enviado"
+                "unknown" -> "Estado por confirmar"
+                "inprogress" -> "En curso"
+                else -> if (quiz.due?.isBefore(OffsetDateTime.now()) == true) "Vencido" else "Pendiente"
+            }
+            Text(status, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

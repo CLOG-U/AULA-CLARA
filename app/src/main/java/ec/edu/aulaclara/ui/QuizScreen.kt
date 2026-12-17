@@ -67,20 +67,6 @@ import java.time.format.DateTimeFormatter
 private val quizTime = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Spanish)
 
 @Composable
-internal fun QuizCards(quizzes: List<MoodleQuiz>, open: (MoodleQuiz) -> Unit) {
-    if (quizzes.isEmpty()) return
-    SectionLabel("Cuestionarios")
-    quizzes.forEach { quiz ->
-        OutlinedCard({ open(quiz) }, Modifier.fillMaxWidth().testTag("moodle_quiz_${quiz.id}")) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(quiz.title, style = MaterialTheme.typography.titleMedium)
-                quiz.closesAt?.let { Text("Cierre ${it.atZoneSameInstant(ZoneId.systemDefault()).format(quizTime)}") }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun QuizRoute(quiz: MoodleQuiz?, vm: MoodleViewModel, onBack: () -> Unit, onLogin: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val current = state.quiz?.takeIf { quiz != null && it.quiz.id == quiz.id && it.quiz.courseId == quiz.courseId }

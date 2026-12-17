@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import ec.edu.aulaclara.data.AgendaRepository
 import ec.edu.aulaclara.data.remote.AcademicPreferences
 import ec.edu.aulaclara.data.remote.ApiError
+import ec.edu.aulaclara.data.remote.MoodleActivity
 import ec.edu.aulaclara.data.remote.MoodleApi
 import ec.edu.aulaclara.data.remote.MoodleArchiveEntry
 import ec.edu.aulaclara.data.remote.MoodleAttachment
@@ -218,6 +219,7 @@ internal class MoodleViewModel(
         perform { login ->
             val overview = api.quizOverview(login, quiz)
             updateQuiz(login, quiz) { it.copy(overview = overview) }
+            if (overview.state == "finished") recordSubmission(login, quiz)
         }
     }
 
@@ -252,6 +254,7 @@ internal class MoodleViewModel(
                 }
             }
             updateQuiz(login, current.quiz) { latest }
+            if (overview.state == "finished") recordSubmission(login, current.quiz)
         }
     }
 
@@ -340,6 +343,7 @@ internal class MoodleViewModel(
             if (action == "finish") {
                 perform { login ->
                     val overview = api.submitQuizDraft(login, current.quiz, attempt.id, review.snapshot.revision, review.answers)
+                    if (overview.state == "finished") recordSubmission(login, current.quiz)
                     updateQuiz(login, current.quiz) { QuizUi(current.quiz, overview) }
                 }
             } else {
@@ -356,6 +360,7 @@ internal class MoodleViewModel(
         }
         perform { login ->
             val result = api.editQuiz(login, current.quiz, attempt, action, current.changedAnswers, targetPage)
+            if (result.overview?.state == "finished") recordSubmission(login, current.quiz)
             updateQuiz(login, current.quiz) { quiz ->
                 result.overview?.let { QuizUi(current.quiz, it) } ?: quiz.withAttempt(attempt.copy(page = checkNotNull(result.page)))
             }
@@ -508,12 +513,16 @@ internal class MoodleViewModel(
                 throw error
             }
             updateTutor(login, tutor.task) { current -> current.copy(document = result) }
-            if (result.status == "submitted" && agenda.value.session?.institutionalId == login.profile.id) {
-                MoodleCatalog.load(agenda.value.moodleCache)?.let { catalog ->
-                    repository.saveMoodleCache(login.profile.id, catalog.withSubmittedTask(tutor.task))
-                }
-            }
+            if (result.status == "submitted") recordSubmission(login, tutor.task)
         }
+    }
+
+    private suspend fun recordSubmission(login: MoodleLogin, activity: MoodleActivity) {
+        val current = agenda.value
+        if (current.session?.institutionalId != login.profile.id) return
+        val catalog = MoodleCatalog.load(current.moodleCache) ?: return
+        val updated = catalog.withSubmitted(activity)
+        if (updated != current.moodleCache) repository.saveMoodleCache(login.profile.id, updated)
     }
 
     fun tutorAnswer(mode: String, prompt: String) {

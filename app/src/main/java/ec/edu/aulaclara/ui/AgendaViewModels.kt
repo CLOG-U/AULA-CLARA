@@ -15,9 +15,9 @@ import ec.edu.aulaclara.data.Session
 import ec.edu.aulaclara.data.Subject
 import ec.edu.aulaclara.data.normalizedName
 import ec.edu.aulaclara.data.remote.ImportedMoodleCourse
+import ec.edu.aulaclara.data.remote.MoodleActivity
 import ec.edu.aulaclara.data.remote.MoodleCatalog
 import ec.edu.aulaclara.data.remote.MoodleCourse
-import ec.edu.aulaclara.data.remote.MoodleTask
 import ec.edu.aulaclara.data.visibleDeliveries
 import ec.edu.aulaclara.data.weeklyPending
 import java.time.LocalDate
@@ -51,15 +51,15 @@ private fun Agenda.item(delivery: Delivery) = DeliveryItem(
 
 internal sealed class AgendaEntry(val title: String, val due: LocalDateTime?, val priority: Priority?) {
     class Manual(val item: DeliveryItem) : AgendaEntry(item.delivery.title, item.delivery.due, item.delivery.priority)
-    class Imported(val task: MoodleTask, val course: MoodleCourse) : AgendaEntry(
-        task.title, task.due?.atZoneSameInstant(ZoneId.systemDefault())?.toLocalDateTime(), null,
+    class Imported(val activity: MoodleActivity, val course: MoodleCourse) : AgendaEntry(
+        activity.title, activity.due?.atZoneSameInstant(ZoneId.systemDefault())?.toLocalDateTime(), null,
     )
 }
 
 private val byDue = compareBy(nullsLast(), AgendaEntry::due)
 private fun Agenda.importedCourses() = MoodleCatalog.load(moodleCache)?.selectedCourses.orEmpty()
 private fun List<ImportedMoodleCourse>.entries() = flatMap { selection ->
-    selection.tasks.map { AgendaEntry.Imported(it, selection.course) }
+    selection.activities.map { AgendaEntry.Imported(it, selection.course) }
 }
 
 @Immutable
@@ -79,7 +79,7 @@ internal class HomeViewModel(repository: AgendaRepository) : ViewModel() {
         val today = now.toLocalDate()
         val courses = agenda.importedCourses()
         val imported = courses.entries()
-        val moodlePending = imported.filter { it.task.pending }
+        val moodlePending = imported.filter { it.activity.pending }
         val pending = agenda.deliveries.filterNot { it.completed }.map { AgendaEntry.Manual(agenda.item(it)) } + moodlePending
         val monday = today.minusDays(today.dayOfWeek.ordinal.toLong())
         val nextMonday = monday.plusWeeks(1)
@@ -134,8 +134,8 @@ internal class DeliveryListViewModel(repository: AgendaRepository) : ViewModel()
         val moodle = imported.filter { entry ->
             val matchesStatus = when (criteria.status) {
                 DeliveryFilter.ALL -> true
-                DeliveryFilter.PENDING -> entry.task.pending || entry.task.status == "unknown"
-                DeliveryFilter.COMPLETED -> entry.task.status == "submitted"
+                DeliveryFilter.PENDING -> entry.activity.pending || entry.activity.status == "unknown"
+                DeliveryFilter.COMPLETED -> entry.activity.status == "submitted"
             }
             matchesStatus && (subject == null || (subject.moodle && subject.id == entry.course.id)) &&
                 normalizedName("${entry.title} ${entry.course.name} Moodle").contains(needle)

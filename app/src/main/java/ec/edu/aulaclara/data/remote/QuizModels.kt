@@ -4,10 +4,18 @@ import java.time.OffsetDateTime
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class MoodleQuiz(val id: Long, val courseId: Long, val title: String, val closesAt: OffsetDateTime?) {
+internal data class MoodleQuiz(
+    override val id: Long,
+    override val courseId: Long,
+    override val title: String,
+    override val due: OffsetDateTime?,
+    override val status: String,
+) : MoodleActivity {
+    override val pending get() = status == "pending" || status == "inprogress"
+
     companion object {
         fun from(data: JSONObject) = MoodleQuiz(data.getLong("id"), data.getLong("course_id"), data.getString("title"),
-            if (data.isNull("closes_at")) null else OffsetDateTime.parse(data.getString("closes_at")))
+            if (data.isNull("closes_at")) null else OffsetDateTime.parse(data.getString("closes_at")), data.optString("status", "pending"))
     }
 }
 

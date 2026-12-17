@@ -16,17 +16,28 @@ import org.json.JSONObject
 
 internal data class MoodleCourse(val id: Long, val name: String)
 
-internal data class MoodleTask(
-    val id: Long,
-    val courseId: Long,
-    val title: String,
-    val due: OffsetDateTime?,
-    val status: String,
-) {
-    val pending get() = status == "pending" || status == "draft" || status == "untracked"
+internal sealed interface MoodleActivity {
+    val id: Long
+    val courseId: Long
+    val title: String
+    val due: OffsetDateTime?
+    val status: String
+    val pending: Boolean
 }
 
-internal data class ImportedMoodleCourse(val course: MoodleCourse, val tasks: List<MoodleTask>, val quizzes: List<MoodleQuiz> = emptyList())
+internal data class MoodleTask(
+    override val id: Long,
+    override val courseId: Long,
+    override val title: String,
+    override val due: OffsetDateTime?,
+    override val status: String,
+) : MoodleActivity {
+    override val pending get() = status == "pending" || status == "draft" || status == "untracked"
+}
+
+internal data class ImportedMoodleCourse(val course: MoodleCourse, val tasks: List<MoodleTask>, val quizzes: List<MoodleQuiz> = emptyList()) {
+    val activities: List<MoodleActivity> get() = tasks + quizzes
+}
 
 internal class MoodleLogin(val profile: InstitutionalProfile, val token: String, val moodleToken: String)
 
@@ -353,10 +364,11 @@ internal class MoodleCatalog private constructor(private val data: JSONObject) {
 
     fun withRemaining(value: Int): String = JSONObject(data.toString()).put("remaining", value).toString()
 
-    fun withSubmittedTask(task: MoodleTask): String {
+    fun withSubmitted(activity: MoodleActivity): String {
         val updated = JSONObject(data.toString())
-        updated.getJSONArray("tasks").objects().find {
-            it.getLong("id") == task.id && it.getLong("course_id") == task.courseId
+        val collection = if (activity is MoodleQuiz) "quizzes" else "tasks"
+        updated.optJSONArray(collection)?.objects()?.find {
+            it.getLong("id") == activity.id && it.getLong("course_id") == activity.courseId
         }?.put("status", "submitted")
         return updated.toString()
     }
@@ -381,12 +393,19 @@ internal class MoodleCatalog private constructor(private val data: JSONObject) {
                 data.put("courses", JSONArray(courses + oldCourses.filter { it.getLong("id") !in courseIds }))
                 data.put("tasks", JSONArray(refreshed + previousTasks.values.filter { it.getLong("id") !in taskIds }))
             } else data.put("tasks", JSONArray(refreshed))
-            if (data.optBoolean("incomplete_quizzes")) {
-                val available = data.optJSONArray("quizzes")?.quizObjects().orEmpty()
-                val ids = available.map { it.getLong("id") }.toSet()
-                val cached = previous?.data?.optJSONArray("quizzes")?.quizObjects().orEmpty()
-                data.put("quizzes", JSONArray(available + cached.filter { it.getLong("id") !in ids }))
+            val cachedQuizzes = previous?.data?.optJSONArray("quizzes")?.quizObjects().orEmpty().associateBy { it.getLong("id") }
+            val quizzes = data.optJSONArray("quizzes")?.quizObjects().orEmpty()
+            val updatedQuizzes = quizzes.map { quiz ->
+                val status = cachedQuizzes[quiz.getLong("id")]?.optString("status")
+                if (!status.isNullOrBlank() && quiz.optString("status", "unknown") == "unknown") {
+                    JSONObject(quiz.toString()).put("status", status)
+                } else quiz
             }
+            val retainedQuizzes = if (data.optBoolean("incomplete_quizzes")) {
+                val ids = quizzes.map { it.getLong("id") }.toSet()
+                cachedQuizzes.values.filter { it.getLong("id") !in ids }
+            } else emptyList()
+            data.put("quizzes", JSONArray(updatedQuizzes + retainedQuizzes))
             return MoodleCatalog(data).updatedSelection(previous?.importedCourses.orEmpty())
         }
     }

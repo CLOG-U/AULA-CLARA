@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 from html import escape
+from typing import Literal
 from urllib.parse import urlencode
 
 from lxml import etree, html
@@ -28,6 +29,7 @@ class Quiz(BaseModel):
     course_id: int
     title: str
     closes_at: datetime | None = None
+    status: Literal["pending", "inprogress", "submitted", "unknown"] = "unknown"
 
 
 @dataclass(frozen=True)
@@ -466,9 +468,29 @@ class MoodleQuizzes:
             data = await self.mobile.request(token, "mod_quiz_get_quizzes_by_courses", **indexed("courseids", courses))
         except MoodleError:
             return [], True
-        return [Quiz(id=item["id"], course_id=item["course"], title=item["name"],
-                     closes_at=date_from_moodle(item.get("timeclose")))
-                for item in data.get("quizzes", []) if item.get("course") in courses and item.get("visible", 1)], bool(data.get("warnings"))
+        visible = [Quiz(id=item["id"], course_id=item["course"], title=item["name"],
+                        closes_at=date_from_moodle(item.get("timeclose")))
+                   for item in data.get("quizzes", []) if item.get("course") in courses and item.get("visible", 1)]
+
+        async def refresh_status(quiz: Quiz) -> None:
+            try:
+                attempts = await self.attempts(token, quiz.id, require_complete=True)
+            except MoodleError:
+                return
+            latest = max(attempts, key=lambda row: row["attempt"], default=None)
+            if latest and latest["state"] in {"inprogress", "overdue"}:
+                quiz.status = "inprogress"
+            elif any(row["state"] == "finished" for row in attempts):
+                quiz.status = "submitted"
+            else:
+                quiz.status = "pending"
+
+        try:
+            async with asyncio.timeout(15):
+                await asyncio.gather(*(refresh_status(quiz) for quiz in visible))
+        except TimeoutError:
+            pass
+        return visible, bool(data.get("warnings"))
 
     async def lookup(self, token: str, course: int, quiz: int) -> dict:
         data = await self.mobile.request(token, "mod_quiz_get_quizzes_by_courses", **{"courseids[0]": course})
@@ -478,8 +500,10 @@ class MoodleQuizzes:
             raise MoodleError(404, "Moodle no muestra este cuestionario en tu materia.")
         return item
 
-    async def attempts(self, token: str, quiz: int) -> list[dict]:
+    async def attempts(self, token: str, quiz: int, *, require_complete: bool = False) -> list[dict]:
         data = await self.mobile.request(token, "mod_quiz_get_user_attempts", quizid=quiz, status="all")
+        if require_complete and data.get("warnings"):
+            raise MoodleError(502, "Moodle no confirmó los intentos de este cuestionario.")
         return [row for row in data.get("attempts", []) if row.get("quiz") == quiz and not row.get("preview")]
 
     async def visible_grade(self, token: str, quiz: dict) -> dict | None:

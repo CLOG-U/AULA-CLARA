@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ec.edu.aulaclara.data.DeliveryFilter
+import ec.edu.aulaclara.data.remote.MoodleQuiz
 import ec.edu.aulaclara.data.remote.MoodleTask
 
 @Composable
@@ -21,6 +22,7 @@ internal fun DeliveryListScreen(
     onNew: () -> Unit,
     onDetail: (Long) -> Unit,
     onMoodleTask: (MoodleTask) -> Unit,
+    onMoodleQuiz: (MoodleQuiz) -> Unit,
     onQueryChange: (String) -> Unit,
     onApplyFilters: (DeliveryFilter, String?) -> Unit,
     onClearFilters: () -> Unit,
@@ -28,28 +30,28 @@ internal fun DeliveryListScreen(
     val (query, filter, subjectKey) = state.filters
     var showFilters by rememberSaveable { mutableStateOf(false) }
     val visible = state.visible
-    ScreenFrame("Entregas", onBack) { padding ->
+    ScreenFrame("Actividades", onBack) { padding ->
         PageColumn(Modifier.padding(padding)) {
             Text("Orden: ${state.order.label.lowercase()}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(query, onQueryChange, Modifier.weight(1f).testTag("delivery_search"), singleLine = true,
-                    placeholder = { Text("Buscar entrega") }, leadingIcon = { Icon(AulaIcons.Search, null) },
+                    placeholder = { Text("Buscar actividad") }, leadingIcon = { Icon(AulaIcons.Search, null) },
                     trailingIcon = if (query.isNotEmpty()) ({ IconButton({ onQueryChange("") }) { Icon(AulaIcons.Close, "Borrar búsqueda") } }) else null)
-                FilledTonalIconButton({ showFilters = true }, Modifier.size(52.dp).testTag("open_filters")) { Icon(AulaIcons.Tune, "Filtrar entregas") }
+                FilledTonalIconButton({ showFilters = true }, Modifier.size(52.dp).testTag("open_filters")) { Icon(AulaIcons.Tune, "Filtrar actividades") }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 InputChip(selected = true, onClick = { showFilters = true }, label = { Text(filter.label) })
                 InputChip(selected = subjectKey != null, onClick = { showFilters = true }, label = { Text(state.subjects.find { it.key == subjectKey }?.label ?: "Todas las materias") })
             }
-            Text("${visible.size} ${if (visible.size == 1) "entrega" else "entregas"}", style = MaterialTheme.typography.labelSmall)
+            Text("${visible.size} ${if (visible.size == 1) "actividad" else "actividades"}", style = MaterialTheme.typography.labelSmall)
             if (visible.isEmpty()) {
                 if (state.empty) EmptyContent("Tu lista empieza aquí", "Registra una entrega para organizar tu semana.", "Nueva entrega", onNew)
                 else {
-                    InfoBox("No hay entregas que coincidan con tu búsqueda y filtros.", AulaIcons.SearchOff)
+                    InfoBox("No hay actividades que coincidan con tu búsqueda y filtros.", AulaIcons.SearchOff)
                     SecondaryButton("Mostrar todas", onClearFilters)
                 }
             }
-            visible.forEach { entry -> AgendaEntryCard(entry, onDetail, onMoodleTask) }
+            visible.forEach { entry -> AgendaEntryCard(entry, onDetail, onMoodleTask, onMoodleQuiz) }
             if (!state.empty) PrimaryButton("Nueva entrega", onNew, Modifier.testTag("new_delivery"), AulaIcons.Add)
         }
     }
@@ -59,7 +61,7 @@ internal fun DeliveryListScreen(
         ModalBottomSheet(onDismissRequest = { showFilters = false }) {
             Column(Modifier.fillMaxWidth().heightIn(max = 620.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Filtrar entregas", style = MaterialTheme.typography.titleLarge)
+                Text("Filtrar actividades", style = MaterialTheme.typography.titleLarge)
                 SectionLabel("Estado")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DeliveryFilter.entries.forEach { value -> FilterChip(draftFilter == value, { draftFilter = value }, label = { Text(value.label) }) }

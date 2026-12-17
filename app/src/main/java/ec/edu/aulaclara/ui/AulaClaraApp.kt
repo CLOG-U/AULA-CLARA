@@ -103,6 +103,7 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
                         onMoodle = { nav.navigate("moodle") },
                         onCourse = openMoodleCourse,
                         onMoodleTask = openMoodleTask,
+                        onMoodleQuiz = openMoodleQuiz,
                     )
                 }
                 composable("deliveries") {
@@ -110,7 +111,7 @@ internal fun AulaClaraApp(moodle: MoodleViewModel, onInstitutionalLogin: () -> U
                     val screenState by vm.uiState.collectAsStateWithLifecycle()
                     DeliveryListScreen(
                         screenState, back, newDelivery, { nav.navigate("delivery/$it") },
-                        openMoodleTask, vm::setQuery, vm::applyFilters, vm::clearFilters,
+                        openMoodleTask, openMoodleQuiz, vm::setQuery, vm::applyFilters, vm::clearFilters,
                     )
                 }
                 val newSubject = { nav.navigate("subject/new") }

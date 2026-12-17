@@ -23,11 +23,13 @@ def test_quiz_suggestions_edits_submission_and_published_grade(tmp_path):
     with TestClient(fixture_app(f"sqlite:///{tmp_path / 'accounts.db'}", mobile=mobile)) as client:
         _, headers = finish_login(client, launch_login(client))
         snapshot = client.get("/v2/moodle/snapshot", headers=headers).json()
-        assert next(q for q in snapshot["quizzes"] if q["course_id"] == 7)["title"] == "Cuestionario del agua"
+        quiz = next(q for q in snapshot["quizzes"] if q["course_id"] == 7)
+        assert quiz["title"] == "Cuestionario del agua" and quiz["status"] == "pending"
         assert not mobile.quiz_attempts
         start = client.post(QUIZ + "/start", headers=headers).json()
         attempt, page = start["attempt_id"], start["page"]
         route = f"{QUIZ}/attempts/{attempt}"
+        assert client.get("/v2/moodle/snapshot", headers=headers).json()["quizzes"][0]["status"] == "inprogress"
         assert [o["text"] for o in page["questions"][0]["options"]] == ["Precipitación", "Evaporación"]
         suggested = client.post(route + "/suggestions", json=page_body(page), headers=headers).json()
         assert suggested["suggestions"][0]["values"] == ["1"]
@@ -50,6 +52,8 @@ def test_quiz_suggestions_edits_submission_and_published_grade(tmp_path):
         sent = client.post(route + "/responses", json=page_body(page_two, action="finish", answers={"2": ["Condensación"]}), headers=headers)
         assert sent.status_code == 200, sent.text
         assert sent.json()["overview"]["state"] == "finished" and sent.json()["overview"]["grade"] is None
+        assert client.get("/v2/moodle/snapshot", headers=headers).json()["quizzes"][0]["status"] == "submitted"
+        assert client.get("/v2/moodle/snapshot", headers=another).json()["quizzes"][0]["status"] == "pending"
         mobile.quiz_grade_visible = True
         assert client.get(QUIZ, headers=headers).json()["grade"] == {"value": 10, "maximum": 10}
 

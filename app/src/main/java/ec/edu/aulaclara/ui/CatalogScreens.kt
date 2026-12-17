@@ -45,11 +45,13 @@ internal fun CatalogScreen(state: CatalogUiState, imported: List<ImportedMoodleC
 internal fun ImportedCourseCards(imported: List<ImportedMoodleCourse>, onClick: (Long) -> Unit) {
     if (imported.isEmpty()) return
     SectionLabel("Materias de Moodle")
-    imported.forEach { (course, tasks) ->
-        val summary = when (tasks.size) {
-            0 -> "Sin tareas de Moodle"
-            1 -> "1 tarea de Moodle"
-            else -> "${tasks.size} tareas de Moodle"
+    imported.forEach { importedCourse ->
+        val course = importedCourse.course
+        val count = importedCourse.activities.size
+        val summary = when (count) {
+            0 -> "Sin actividades de Moodle"
+            1 -> "1 actividad de Moodle"
+            else -> "$count actividades de Moodle"
         }
         CatalogCard(course.name, summary, MaterialTheme.colorScheme.primary,
             Modifier.testTag("agenda_moodle_course_${course.id}")) { onClick(course.id) }

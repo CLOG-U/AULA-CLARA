@@ -105,6 +105,7 @@ class FixtureMoodleMobile(MoodleMobile):
 
     def quiz_request(self, token, function, fields):
         quiz = {"id": 1, "course": 7, "coursemodule": 75, "name": "Cuestionario del agua", "grade": 10,
+                "timeclose": int((datetime.now(timezone.utc) + timedelta(hours=18)).timestamp()),
                 "intro": "<p>Responde las preguntas sobre el ciclo del agua.</p>",
                 "navmethod": "free" if self.quiz_matching_page else "sequential",
                 "browsersecurity": "safebrowser" if self.quiz_browser_only else "-"}
