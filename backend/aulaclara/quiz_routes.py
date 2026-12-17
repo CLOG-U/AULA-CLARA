@@ -74,11 +74,16 @@ def read_suggestions(raw: dict, allowed: tuple[Question, ...]) -> list[dict]:
     return proposals
 
 
-async def suggest_questions(tutor: Tutor, title: str, questions: tuple[Question, ...], instructions: list[str]) -> list[dict]:
+async def suggest_questions(tutor: Tutor, title: str, questions: tuple[Question, ...], instructions: list[str], *,
+                            blanks_only: bool = False) -> list[dict]:
     data = {"cuestionario": title, "instrucciones": instructions,
             "preguntas": [{"slot": q.slot, "enunciado": q.text, "tipo": q.kind, "opciones": q.public()["options"],
-                           "selectores": [selector.public() for selector in q.selectors]} for q in questions]}
-    return await tutor.complete_structured(QUIZ_RULES, data, "respuestas_cuestionario", suggestion_format(),
+                           "selectores": [selector.public() for selector in q.selectors],
+                           **({"respuestas_guardadas": q.current} if blanks_only else {})} for q in questions]}
+    rules = QUIZ_RULES
+    if blanks_only:
+        rules += "\nEn los formularios con varios espacios, conserva cada valor guardado y completa los espacios vacíos."
+    return await tutor.complete_structured(rules, data, "respuestas_cuestionario", suggestion_format(),
                                            "cuestionario", lambda raw: read_suggestions(raw, questions))
 
 
@@ -88,7 +93,7 @@ async def draft_suggestions(tutor: Tutor, title: str, questions: tuple[Question,
     async def batch(group):
         async with limit:
             try:
-                return await suggest_questions(tutor, title, group, instructions)
+                return await suggest_questions(tutor, title, group, instructions, blanks_only=True)
             except TutorUnavailable as error:
                 return error
 
@@ -105,7 +110,16 @@ async def draft_suggestions(tutor: Tutor, title: str, questions: tuple[Question,
     suggestions = [item for result in results if isinstance(result, list) for item in result]
     if not suggestions and (errors or pending):
         raise errors[0] if errors else TutorUnavailable("timeout")
-    return suggestions, bool(errors or pending)
+    saved = {q.slot: q.current for q in questions}
+    merged = []
+    for item in suggestions:
+        original = saved[item["slot"]]
+        values = item["values"]
+        if len(original) == len(values):
+            values = [previous if previous.strip() else proposal for previous, proposal in zip(original, values, strict=True)]
+        if tuple(values) != original:
+            merged.append({**item, "values": values})
+    return merged, bool(errors or pending)
 
 
 def quiz_router(quizzes: MoodleQuizzes, chat: TutorChat, tutor: Tutor, authenticate: Callable,
@@ -207,7 +221,7 @@ def quiz_router(quizzes: MoodleQuizzes, chat: TutorChat, tutor: Tutor, authentic
         request = None
         try:
             draft = await quizzes.draft(token, quiz, attempt)
-            candidates = tuple(q for q in draft.questions if q.can_suggest and q.unanswered)
+            candidates = tuple(q for q in draft.questions if q.can_suggest and q.has_blanks)
             if not candidates:
                 return {**draft.public(), "suggestions": []}
             request = await run_in_threadpool(chat.begin, scope)

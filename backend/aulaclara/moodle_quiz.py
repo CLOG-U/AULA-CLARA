@@ -97,8 +97,8 @@ class Question:
         return self.answerable and not self.media
 
     @property
-    def unanswered(self) -> bool:
-        return not any(value.strip() for value in self.current)
+    def has_blanks(self) -> bool:
+        return not self.current or any(not value.strip() for value in self.current)
 
     def public(self) -> dict:
         data = {"slot": self.slot, "number": self.number, "text": self.text, "kind": self.kind,

@@ -323,15 +323,21 @@ def test_whole_quiz_draft_requires_confirmation_and_preserves_existing_answers(t
         assert [(q["slot"], q["page"]) for q in index] == [(1, 0), (2, 1), (4, 1), (3, 2)]
         assert all(q["available"] for q in index)
         jump = client.post(route + "/responses" + rendering, headers=headers,
-                           json=page_body(saved, action="jump", target_page=2))
+                           json=page_body(saved, action="jump", target_page=1)).json()["page"]
+        partial = client.post(route + "/responses" + rendering, headers=headers,
+                              json=page_body(jump, action="save", answers={"2": ["1", "", "", "", "", ""]})).json()["page"]
+        jump = client.post(route + "/responses" + rendering, headers=headers,
+                           json=page_body(partial, action="jump", target_page=2))
         assert jump.json()["page"]["page"] == 2
         attempt = mobile.quiz_attempts[headers["X-Moodle-Token"]]
+        original = attempt["answers"].copy()
         prepared = client.post(route + "/draft", headers=headers)
         assert prepared.status_code == 200, prepared.text
         draft = prepared.json()
         assert [page["page"] for page in draft["pages"]] == [0, 1, 2]
         assert [item["slot"] for item in draft["suggestions"]] == [2, 3]
-        assert attempt["state"] == "inprogress" and attempt["answers"] == {"q20:1_answer": "0"}
+        assert draft["suggestions"][0]["values"] == ["1", "0", "0", "0", "0", "0"]
+        assert attempt["state"] == "inprogress" and attempt["answers"] == original
         assert client.get("/v2/tutor/1", headers=headers).json()["remaining"] == 2
 
         _, other = finish_login(client, launch_login(client, "B"))
@@ -342,12 +348,12 @@ def test_whole_quiz_draft_requires_confirmation_and_preserves_existing_answers(t
         assert client.post(route + "/submit-draft", headers=headers,
                            json={"revision": "0" * 64, "answers": {"3": ["líquido", "agua"]}}).status_code == 409
         assert attempt["state"] == "inprogress"
-        answers = {"2": ["0"] * 6, "3": ["líquido", "agua"]}
+        answers = {"2": draft["suggestions"][0]["values"], "3": ["líquido", "agua"]}
         result = client.post(route + "/submit-draft", headers=headers, json={"revision": revision, "answers": answers})
         assert result.status_code == 200, result.text
         assert result.json()["overview"]["state"] == "finished"
         assert attempt["answers"]["q20:1_answer"] == "0"
-        assert attempt["answers"]["q20:2_sub0"] == "1"
+        assert attempt["answers"]["q20:2_sub0"] == "2"
         assert attempt["answers"]["q20:3_sub2_answer"] == "líquido"
 
 
